@@ -139,7 +139,7 @@ class TemplateRulesTests(unittest.TestCase):
         waived_sv = (
             base.replace(
                 '                logic   [DATA_W-1:0]                                data_d;',
-                '// FSK_WAIVE[V20]: 上电复位扇出初值\n'
+                '// WAIVE[V20]: 上电复位扇出初值\n'
                 '                logic                                               rst_a_r = 1\'b1;\n'
                 '                logic                                               rst_b_r = 1\'b1;\n\n'
                 '                logic   [DATA_W-1:0]                                data_d;',
@@ -150,7 +150,7 @@ class TemplateRulesTests(unittest.TestCase):
             )
             .replace(
                 'always_ff @( posedge i_clk ) begin',
-                '// FSK_WAIVE[V9]: 复位扇出寄存器同拍更新\nalways_ff @( posedge i_clk ) begin',
+                '// WAIVE[V9]: 复位扇出寄存器同拍更新\nalways_ff @( posedge i_clk ) begin',
             )
         )
         # 2) Multi-bit shift register _r allowed by V22; AXI/AXIL ports allowed by P1; var custom_t without i_ flagged
@@ -172,7 +172,7 @@ class TemplateRulesTests(unittest.TestCase):
             )
             .replace(
                 'endmodule',
-                '//---- 移位打拍 ----\n'
+                '// CTRL: 移位打拍\n'
                 '// 多拍控制打拍合并为多位宽移位寄存器。\n'
                 'always_ff @( posedge i_clk ) begin\n'
                 '    en_r <= {en_r[1:0], i_en};\n'
@@ -233,7 +233,7 @@ class TemplateRulesTests(unittest.TestCase):
         )
         with TemporaryDirectory() as tmp:
             # 1) Waiver above module cannot waive body layout rule R05
-            waive_mod = base.replace('module rtl_register_template', '// FSK_WAIVE[R05]: bad waiver\nmodule rtl_register_template')
+            waive_mod = base.replace('module rtl_register_template', '// WAIVE[R05]: bad waiver\nmodule rtl_register_template')
             waive_mod = waive_mod.replace('    input       wire', '  input       wire')
             p_w = Path(tmp) / 'waive_mod.sv'
             p_w.write_text(waive_mod, encoding='utf-8', newline='\n')
@@ -320,10 +320,10 @@ class TemplateRulesTests(unittest.TestCase):
             src_auto = Source(auto_sv.encode('utf-8'), '.sv')
             self.assertEqual(src_auto.units[0][1], 'rtl_register_template')
 
-            # 7) V14 (in WAIVABLE_RULES) can be waived by FSK_WAIVE[V14]
+            # 7) V14 (in WAIVABLE_RULES) can be waived by WAIVE[V14], while FSK_WAIVE/fmt: ignore are rejected
             v14_sv = base.replace(
                 'endmodule',
-                '// FSK_WAIVE[V14]: 保留综合期仿真检查\n'
+                '// WAIVE[V14]: 保留综合期仿真检查\n'
                 'assert property (@(posedge i_clk) 1\'b1);\n'
                 'endmodule',
             )
@@ -336,6 +336,21 @@ class TemplateRulesTests(unittest.TestCase):
             r_v14 = {r['rule_id']: r for r in json.loads(res_v14.stdout)['files'][0]['rules']}
             self.assertEqual(r_v14['V14']['status'], 'pass')
             self.assertEqual(r_v14['V14'].get('waived'), 1)
+
+            legacy_waive_sv = base.replace(
+                'endmodule',
+                '// FSK_WAIVE[V14]: 保留综合期仿真检查\n'
+                'assert property (@(posedge i_clk) 1\'b1);\n'
+                'endmodule',
+            )
+            p_lw = Path(tmp) / 'v14_legacy_waive.sv'
+            p_lw.write_text(legacy_waive_sv, encoding='utf-8', newline='\n')
+            r_lw = {r['rule_id']: r for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p_lw)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertTrue(r_lw['V14']['findings'])
+            self.assertTrue(r_lw['V26']['findings'])
 
     def test_comment_tag_spec_v6_v10_r33_v17_v26_and_waive(self):
         import json
@@ -357,7 +372,7 @@ class TemplateRulesTests(unittest.TestCase):
                 .replace(
                     '//==================================================================================//\n'
                     '//    Functions Module                                                              //',
-                    '\n// RST: 同步寄存外部复位，降低下游扇出。\n'
+                    '// RST: 同步寄存外部复位，降低下游扇出。\n'
                     '// WAIVE[V9]: 同源复位扇出寄存\n'
                     'always_ff @( posedge i_clk ) begin\n'
                     '    rst_a_r <= \'0;\n'
@@ -435,8 +450,8 @@ class TemplateRulesTests(unittest.TestCase):
 
             # 4) WO-08: CRLF file with bare TODO / indented FIXME inside /* ... */ block comment
             crlf_sv = base.replace(
-                '//---- 数据采样 ----',
-                '/*\nTODO\n*/\n/*\n   FIXME\n*/\n//---- 数据采样 ----',
+                '// DATA: 输入使能、数据与输出端口',
+                '/*\nTODO\n*/\n/*\n   FIXME\n*/\n// DATA: 输入使能、数据与输出端口',
             ).replace('\n', '\r\n')
             p_crlf = Path(tmp) / 'crlf_blk.sv'
             p_crlf.write_bytes(crlf_sv.encode('utf-8'))
@@ -448,8 +463,8 @@ class TemplateRulesTests(unittest.TestCase):
 
             # 5) V26 catches malformed // WAIVE: and // FSK_WAIVE: missing [RULE_ID]
             bad_waive_sv = base.replace(
-                '//---- 数据采样 ----',
-                '// WAIVE: missing bracket\n    // FSK_WAIVE: missing bracket\n    //---- 数据采样 ----',
+                '// DATA: 输入使能、数据与输出端口',
+                '// WAIVE: missing bracket\n    // FSK_WAIVE: missing bracket\n    // DATA: 输入使能、数据与输出端口',
             )
             p_bw = Path(tmp) / 'bad_waive.sv'
             p_bw.write_text(bad_waive_sv, encoding='utf-8', newline='\n')
@@ -458,6 +473,20 @@ class TemplateRulesTests(unittest.TestCase):
                 capture_output=True, text=True, encoding='utf-8',
             ).stdout)['files'][0]['rules']}
             self.assertEqual(len(r_bw['V26']), 2, r_bw['V26'])
+
+            # 6) Abolished //---- subtitle is rejected by BOTH V5 and V10, while //==== section boxes remain exempt
+            legacy_sub_sv = base.replace(
+                '// CTRL: 使能与数据采样寄存器',
+                '//---- 使能采样 ----',
+            )
+            p_sub = Path(tmp) / 'legacy_sub.sv'
+            p_sub.write_text(legacy_sub_sv, encoding='utf-8', newline='\n')
+            r_sub = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', tmp, str(p_sub)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(r_sub['V5']), 1, r_sub['V5'])
+            self.assertEqual(len(r_sub['V10']), 1, r_sub['V10'])
 
 
 if __name__ == '__main__':

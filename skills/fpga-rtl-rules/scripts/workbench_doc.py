@@ -120,11 +120,7 @@ def cmd_update_synth(args) -> int:
     manifest = load_manifest(module) or {}
     reports_dir = module / "synth/reports"
     util_path = reports_dir / "utilization.rpt"
-    if not util_path.is_file() and (module / "synth/utilization.rpt").is_file():
-        util_path = module / "synth/utilization.rpt"
     tim_path = reports_dir / "timing_summary.rpt"
-    if not tim_path.is_file() and (module / "synth/timing_summary.rpt").is_file():
-        tim_path = module / "synth/timing_summary.rpt"
     cdc_path = reports_dir / "cdc.rpt"
 
     util = parse_utilization_report(util_path)

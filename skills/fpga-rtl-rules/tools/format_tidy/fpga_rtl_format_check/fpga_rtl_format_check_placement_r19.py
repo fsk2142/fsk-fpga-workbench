@@ -17,7 +17,7 @@ def check(source):
     previous=None
     for i,line in enumerate(source.lines):
         field = ASSERTION_FIELD.match(line)
-        if not field or field[1] not in {"用途", "Purpose"}:
+        if not field:
             continue
         if previous is not None and i>previous+3 and source.code_lines[i-1].strip().endswith(";") and not source.lines[i-1].lstrip().startswith("localparam"):
             if re.search(r"\bassert\b","".join(source.code_lines[previous:i])):

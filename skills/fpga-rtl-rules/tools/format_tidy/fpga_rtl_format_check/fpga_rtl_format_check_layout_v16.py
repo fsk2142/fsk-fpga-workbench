@@ -10,7 +10,7 @@ TITLE = "Tab 与行尾空白"
 CATEGORY = "layout"
 COVERAGE = "partial"
 
-TOOL_COMMENT = re.compile(r"//[ \t]*(?:(?:synthesis|synopsys|verilator|pragma|cadence|altera|xilinx|vivado|lint|translate_(?:on|off))\b|fmt:)", re.I)
+TOOL_COMMENT = re.compile(r"//[ \t]*(?:synthesis|synopsys|verilator|pragma|cadence|altera|xilinx|vivado|lint|translate_(?:on|off))\b", re.I)
 
 
 def check(source):

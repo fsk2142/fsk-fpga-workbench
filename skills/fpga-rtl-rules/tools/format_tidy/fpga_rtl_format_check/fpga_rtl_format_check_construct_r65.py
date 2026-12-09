@@ -120,26 +120,6 @@ def registration_paths(root, modules, module, marker):
         raise ValueError(f"无法通过模块清单、{MARKER} 或 rtl 目录确定所属模块")
 
     try:
-        manifest = (root / "format_tidy/design_modules.json").read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        configured = {}
-    else:
-        configured = json.loads(manifest).get("guard_documents", {})
-        if not isinstance(configured, dict):
-            raise ValueError("guard_documents 必须按清单模块路径组织")
-    for name, paths in configured.items():
-        registered = root / name
-        if Path(name).anchor or registered not in modules or not isinstance(paths, list):
-            raise ValueError(f"guard_documents 的 {name!r} 必须是已登记模块下的 Markdown 路径列表")
-        for value in paths:
-            try:
-                path = module_document(registered, value)
-            except ValueError as error:
-                raise ValueError(f"guard_documents 的 {name!r}：{error}") from error
-            if registered == module:
-                files.add(path)
-
-    try:
         files.update(scoped_path(path, module) for path in scoped_path(module / "spec", module).iterdir()
                      if path.suffix.lower() == ".md")
     except FileNotFoundError:
@@ -161,7 +141,7 @@ def cache_signature(root=None, dependency_paths=()):
         root = base_dir(root)
         modules = module_dirs(root)
         files, errors = definition_paths(root, modules, dependency_paths)
-        paths = {root / "format_tidy/design_modules.json", *files}
+        paths = set(files)
         records = [("rtl", error) for error in sorted(errors)]
         registrations = set()
         for directory in sorted({path.parent for path in dependency_paths}):

@@ -99,7 +99,7 @@ class DeclarationGroupTests(unittest.TestCase):
                        "//=======================//\n"
                        "// Registers             //\n"
                        "//=======================//\n"
-                       "//---- 定时与控制状态 ----\n"
+                       "// CTRL: 定时与控制状态\n"
                        "                logic rto_count;\n"
                        "                logic rto_run;\n"
                        "                logic ack_count;\n"

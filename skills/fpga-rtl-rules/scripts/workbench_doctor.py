@@ -272,7 +272,7 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                 if item.suffix.lower() in {".sv", ".v"} and item.name not in allowed_sv:
                     _add_issue(issues, "D4", "ERROR", item.relative_to(root).as_posix(), f"EXTRA：synth/ 不允许未登记 RTL '{item.name}'。")
                 if item.suffix.lower() == ".rpt":
-                    _add_issue(issues, "D1", "WARN", item.relative_to(root).as_posix(), "原始报告建议统一归档至 synth/reports/。")
+                    _add_issue(issues, "D1", "ERROR", item.relative_to(root).as_posix(), "EXTRA：原始报告必须归档至 synth/reports/，禁止散落在 synth/ 根目录。")
         if (synth_dir / "synth.md").is_file():
             _check_markdown_health(synth_dir / "synth.md", root, issues)
             _check_part_doc_consistency(synth_dir / "synth.md", _join_rel(rel_mod, "synth/synth.md"), manifest.get("part"), issues)

@@ -36,9 +36,9 @@ HABITS_RULES = tuple("P1 V9 V14 V17 V20 V21 V22 V23 V24 V26 R09 R15 R16 R18 R57 
 WAIVABLE_RULES = frozenset(HABITS_RULES)
 EXCLUDED = {".git", ".xil", ".tmp", "build", "ip", "sim", "verif", "selftest", "tools", "sch",
             "logs", "reports", "archive", "_bak", "_baseline", "_scratch", "work", ".format-tidy",
-            "vendor", "third_party", "third-party", "generated", "board", "boards",
+            "vendor", "third_party", "third-party", "generated",
             "tb", "testbench", "testbenches", "tests", "backup", "backups",
-            "vu5p_bck", "eth_top_prj", "eth_top_prj-bck", "fpga_rtl_format_check", "fpga_rtl_format_cleanup"}
+            "fpga_rtl_format_check", "fpga_rtl_format_cleanup"}
 PROTECTED = re.compile(
     r'(?P<directive>^[ \t]*\x60(?:define|undef|include|ifdef|ifndef|elsif|else|endif|resetall|timescale|default_nettype|pragma|line|begin_keywords|end_keywords)\b'
     r'(?:[^\r\n]*\\\r?\n)*[^\r\n]*)'
@@ -46,7 +46,7 @@ PROTECTED = re.compile(
     r'|(?P<string>"(?:\\[\s\S]|[^"\\\r\n])*(?:"|(?=\r?$)))'
     r'|(?P<escaped>\\[^\s]+)', re.M)
 DIRECTIVE = re.compile(r"^\s*\x60(\w+)(?:[ \t]+([^\r\n]*))?")
-INLINE_WAIVER = re.compile(r"^//[ \t]*(?:WAIVE|FSK_WAIVE|fmt:[ \t]*ignore)[ \t]*\[([^\]]+)\][ \t]*[:：]?[ \t]*(.*)$")
+INLINE_WAIVER = re.compile(r"^//[ \t]*WAIVE\[([^\]]+)\]: (\S.*)$")
 
 
 @dataclass(frozen=True)
@@ -152,7 +152,7 @@ class Source:
         return Finding(start, start, reason, "unresolved", None)
 
     def inline_waivers(self):
-        """解析行内或紧邻上方的 // FSK_WAIVE[RULE]: <理由> / // fmt: ignore[RULE] <理由> 块/组级例外标记。"""
+        """解析行内或紧邻上方的 // WAIVE[RULE_ID]: <具体理由> 块/组级例外标记。"""
         if self._inline_waivers is None:
             from .layout import processes
 
@@ -364,56 +364,14 @@ def report_path(path, root):
 
 
 def module_roots(root):
-    """从清单定位已登记模块的 RTL 目录。
-
-    解析不到的条目**不静默跳过**：list 里登记了就说明这个模块应当存在，
-    拼出来的目录不存在说明清单写错了（少一层父目录、改名未同步、模块被删）。
-    以前这里直接返回路径、由 in_check_scope 把不存在的目录当成「白名单里有但没文件」，
-    于是整库扫描安静地报 checked=0 —— 那次把一个真实的清单缺陷伪装成了「树是干净的」。
-
-    现在两条都当场抛 ValueError，由 run() 转成 argparse 报错（退出码 2，不产出报告）：
-      * 条目为空、为绝对路径、含 `..`
-      * 拼出的 rtl/ 目录不存在
-    """
-    inventory = root / "format_tidy" / "design_modules.json"
-    if not inventory.is_file():
-        return ()
-    data = json.loads(inventory.read_text(encoding="utf-8-sig"))
-    entries = data.get("compile_order") or ()
-    missing = []
-    roots = []
-    for name in entries:
-        text = str(name).strip()
-        if not text or Path(text).is_absolute() or ".." in text.replace("\\", "/").split("/"):
-            missing.append((text, "条目须为相对工程根的模块目录名"))
-            continue
-        folder = root / text / "rtl"
-        if not folder.is_dir():
-            missing.append((text, f"缺少目录 {folder}"))
-            continue
-        roots.append(folder)
-    if missing:
-        detail = "; ".join(f"{name!r}: {why}" for name, why in missing)
-        raise ValueError(
-            f"清单 {inventory} 里有 {len(missing)} 个条目解析不到 RTL 目录 —— {detail}. "
-            "条目按 root/<name>/rtl 拼接，模块不在工程根下时条目要带上父目录前缀。"
-        )
-    return tuple(roots)
+    """旧版 design_modules.json 清单已废止，统一基于目录扫描与 .fpga-workbench.json。"""
+    return ()
 
 
 def protocol_port_prefixes(root=None):
-    """协议接口端口的前缀清单，来自 `format_tidy/design_modules.json` 的可选键。
-
-    这条清单说的是「哪些前缀代表一个有自己方向语义的协议接口」（AXI 的 awready 是输入、
-    rready 是输出），所以它们的端口名不按 i_/o_ 判。它是**工程事实**而非编码约定，
-    因此放在模块清单里；没写时按 AXI/AXIS 四种前缀。
-
-    2026-11-26：这条键是为了让 `rgmii_` / `mdio_` 从 P1 的硬编码豁免里退出来。
-    它们不是协议接口前缀，而是普通的域/功能词根，把它们豁免掉会让
-    eth_rgmii_io_xilinx7 的 14 个普通并行端口完全绕过方向前缀检查。
-    """
+    """协议接口端口的前缀清单，可选从 .fpga-workbench.json 的 protocol_port_prefixes 读取。"""
     default = ("s_axi_", "m_axi_", "s_axil_", "m_axil_", "s_axis_", "m_axis_")
-    inventory = (root if root is not None else PROJECT_ROOT) / "format_tidy/design_modules.json"
+    inventory = (root if root is not None else PROJECT_ROOT) / ".fpga-workbench.json"
     if not inventory.is_file():
         return default
     try:
@@ -427,10 +385,7 @@ def protocol_port_prefixes(root=None):
 
 
 def project_context(root, explicit_root):
-    """显式工程根优先，原库的无 --root 调用保留库上下文。"""
-    if (not explicit_root and root.is_relative_to(PROJECT_ROOT)
-            and (PROJECT_ROOT / "format_tidy/design_modules.json").is_file()):
-        return PROJECT_ROOT
+    """返回检查/整理使用的工程根。"""
     return root
 
 
@@ -440,7 +395,7 @@ def scan_root(paths, explicit_root):
         return explicit_root.resolve()
     if paths:
         return Path(os.path.commonpath([p.resolve() if p.is_dir() else p.resolve().parent for p in paths]))
-    return PROJECT_ROOT if (PROJECT_ROOT / "format_tidy/design_modules.json").is_file() else Path.cwd()
+    return Path.cwd()
 
 
 def in_check_scope(path, relative_path, library=(), *, project_root=PROJECT_ROOT, include_stub=False):
@@ -450,8 +405,6 @@ def in_check_scope(path, relative_path, library=(), *, project_root=PROJECT_ROOT
         parts = path.relative_to(project_root).parts
     else:
         parts = Path(relative_path).parts
-        if any(part.lower() in {"eth_top_prj", "eth_top_prj-bck"} for part in path.parts):
-            return False
     if any(part.lower() in EXCLUDED or part.lower().startswith(("_bak_", "_archive")) for part in parts):
         return False
     if library and not any(path.is_relative_to(folder) for folder in library):

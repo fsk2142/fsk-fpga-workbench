@@ -94,16 +94,6 @@ class GuardRegistration(unittest.TestCase):
         self.write(f"{self.module}/verif/coverage.md", f"`{GUARD}`\n")
         self.assertEqual(self.check()[0], [])
 
-    def test_registered_module_keeps_configured_documents_with_a_marker(self):
-        self.write("format_tidy/design_modules.json", json.dumps({
-            "compile_order": [self.module],
-            "guard_documents": {self.module: ["docs/registered.md"]},
-        }))
-        self.marker("spec/spec.md")
-        self.write(f"{self.module}/spec/spec.md", "Module specification.\n")
-        self.write(f"{self.module}/docs/registered.md", f"`{GUARD}`\n")
-        self.assertEqual(self.check()[0], [])
-
 
 if __name__ == "__main__":
     unittest.main()

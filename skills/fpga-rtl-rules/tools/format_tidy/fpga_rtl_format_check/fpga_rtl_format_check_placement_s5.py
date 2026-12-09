@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import SUBTITLE, section_groups, standalone_comments
+from fpga_rtl_format_common.layout import is_tag_heading, section_groups, standalone_comments
 
 
 RULE_ID = "S5"
@@ -22,7 +22,7 @@ SIGNAL = re.compile(
 def check(source):
     """以重复的信号名前缀提示可能需要复核的声明组。"""
     headings = {row for row, comment, _ in standalone_comments(source)
-                if SUBTITLE.fullmatch(comment) and source.lines[row].startswith("//")}
+                if is_tag_heading(comment) and source.lines[row].startswith("//")}
     for _, stop, boxes in section_groups(source):
         for (section, title), (section_end, _) in zip(boxes, [*boxes[1:], (stop, "")]):
             if title != "Registers":

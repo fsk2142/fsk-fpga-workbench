@@ -20,23 +20,23 @@
 //    Interface                                                                     //
 //==================================================================================//
 module rtl_axis_datapath_template # (
-//---- 数据位宽 ----
+// CFG: 数据位宽定义（单位：位）
 // 位宽单位为比特，合法值为正整数。
                 parameter   integer                                 DATA_W = 32
     ) (
-//---- 时钟与复位 ----
+// RST: 时钟与异步低有效复位
 // 在时钟正沿采样同步低有效复位。
     input       wire                                                i_clk,
     input       wire                                                i_rst_n,
 
-//---- 输入事务 ----
+// IO: 上游 AXI-Stream 输入事务接口
 // 仅在复位释放且输入 valid 与 ready 同时为高的时钟沿接受一拍。
     input       wire                                                s_axis_tvalid,
     output      wire                                                s_axis_tready,
     input       wire    [DATA_W-1:0]                                s_axis_tdata,
     input       wire                                                s_axis_tlast,
 
-//---- 输出事务 ----
+// IO: 下游 AXI-Stream 输出事务接口
 // 输出停顿时保持 valid、data 和 last，空闲载荷没有定义。
     output      wire                                                m_axis_tvalid,
     input       wire                                                m_axis_tready,
@@ -57,7 +57,7 @@ module rtl_axis_datapath_template # (
 //==================================================================================//
 //    Registers                                                                     //
 //==================================================================================//
-//---- 事务存储 ----
+// DATA: 事务缓存与末拍寄存信号
 // 有效标志限定数据与末拍标志的可观察性。
                 logic   [DATA_W-1:0]                                data_d;
                 logic                                               last_d;
@@ -66,7 +66,7 @@ module rtl_axis_datapath_template # (
 //==================================================================================//
 //    Combinational Logic                                                           //
 //==================================================================================//
-//---- 通道连接 ----
+// IO: AXI-Stream 控制输出连接
 // 下游可接收或当前为空时允许装入，复位期间禁止接收输入。
 assign s_axis_tready = i_rst_n && (!valid_r || m_axis_tready);
 assign m_axis_tvalid = valid_r;
@@ -76,7 +76,7 @@ assign m_axis_tlast  = last_d;
 //==================================================================================//
 //    Sequential Logic                                                              //
 //==================================================================================//
-//---- 有效标志 ----
+// CTRL: 输出有效标志控制逻辑
 // 复位优先清空；可装入时用当前输入有效性替换已有标志。
 always_ff @( posedge i_clk ) begin
     if (!i_rst_n) begin
@@ -86,7 +86,7 @@ always_ff @( posedge i_clk ) begin
     end
 end
 
-//---- 数据采样 ----
+// DATA: 数据载荷采样寄存器
 // 仅在真正接受输入时更新载荷，不为无效数据增加复位。
 always_ff @( posedge i_clk ) begin
     if (s_axis_tvalid && s_axis_tready) begin
@@ -94,7 +94,7 @@ always_ff @( posedge i_clk ) begin
     end
 end
 
-//---- 末拍采样 ----
+// CTRL: 末拍标志采样寄存器
 // 末拍标志与数据在同一接受条件下采样，并在停顿时保持。
 always_ff @( posedge i_clk ) begin
     if (s_axis_tvalid && s_axis_tready) begin

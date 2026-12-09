@@ -24,7 +24,7 @@ BLOCKING_BODY_RE = re.compile(
 )
 # 故意放宽冒号前空格：让 // DATA : x 这类格式错也能先被识别为「标签」，
 # 再由 COMMENT_TAG_RE 精确匹配并报格式错。不要收紧这里。
-UPPER_TAG_RE = re.compile(r"^//[ \t]*([A-Z][A-Z_]{1,15})[ \t]*([:：])")
+UPPER_TAG_RE = re.compile(r"^//[ \t]*([A-Z][A-Z_]{1,15})(?:[ \t]*\[[^\]]*\])?[ \t]*([:：])")
 
 
 def check(source):
@@ -64,10 +64,15 @@ def check(source):
         tag = m_tag.group(1)
         if tag in BLOCKING_COMMENT_TAGS:
             yield source.line(i, f"交付源码禁止残留临时/阻断标记 {tag}:，交付前请清零或按规定处理。")
-        elif tag in {"WAIVE", "FSK_WAIVE"}:
+        elif tag == "WAIVE":
             yield source.line(
                 i,
-                "豁免注释须使用标准格式 // WAIVE[RULE_ID]: <具体理由>（须含 [RULE_ID] 与非空理由）。",
+                "豁免注释须使用标准格式 // WAIVE[RULE_ID]: <具体理由>（含 [RULE_ID]、英文冒号后接单空格与非空理由）。",
+            )
+        elif tag == "FSK_WAIVE":
+            yield source.line(
+                i,
+                "已废止旧版豁免格式 FSK_WAIVE[...]，请改用标准格式 // WAIVE[RULE_ID]: <具体理由>。",
             )
         elif tag not in COMMENT_TAGS:
             yield source.line(

@@ -4,7 +4,7 @@
 import re
 
 from fpga_rtl_format_common import run
-from fpga_rtl_format_common.layout import SUBTITLE, blocks, nearest_comments, standalone_comments
+from fpga_rtl_format_common.layout import blocks, is_tag_heading, nearest_comments, standalone_comments
 
 
 RULE_ID = "V6b"
@@ -23,16 +23,16 @@ def check(source):
         if not any(start < offset < end for start, end in regions):
             continue
         for comment in nearest_comments(source, row):
-            if SUBTITLE.fullmatch(source.lines[comment].strip()):
+            if is_tag_heading(source.lines[comment].strip()):
                 local[comment] = len(source.lines[row]) - len(source.lines[row].lstrip(" \t"))
     for i,value,_ in standalone_comments(source):
-        if not SUBTITLE.fullmatch(value):
+        if not is_tag_heading(value):
             continue
         actual = len(source.lines[i]) - len(source.lines[i].lstrip(" \t"))
         if i in local and actual != local[i]:
-            yield source.line(i, f"生成块内的副标题应与所属过程同列，缩进 {local[i]} 空格。")
+            yield source.line(i, f"生成块内的标签注释应与所属过程同列，缩进 {local[i]} 空格。")
         elif i not in local and actual:
-            yield source.line(i,"缩进的副标题需核对它属于模块直属组还是局部分支。","review",None)
+            yield source.line(i,"缩进的标签注释需核对它属于模块直属组还是局部分支。","review",None)
 
 
 if __name__ == "__main__":

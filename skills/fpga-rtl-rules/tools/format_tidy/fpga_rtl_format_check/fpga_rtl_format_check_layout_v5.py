@@ -12,17 +12,23 @@ COVERAGE = "partial"
 
 
 def malformed_subtitles(source):
-    """返回经词法识别、且位于文件头之外的畸形副标题。"""
+    """返回文件头之外仍使用已废止 //---- 副标题的注释行（含完整与畸形写法；十大 //==== 段框保留豁免）。"""
     for i, value, match in standalone_comments(source):
-        if match.start() >= source.header_limit and not SUBTITLE.fullmatch(value):
-            if shape := subtitle_shape(value):
-                yield i, shape, match
+        if match.start() < source.header_limit or value.startswith("//===="):
+            continue
+        if SUBTITLE.fullmatch(value) or value.startswith("//----"):
+            yield i, {"title": value, "marker": True}, match
+        elif shape := subtitle_shape(value):
+            yield i, shape, match
 
 
 def check(source):
     """读取共享源码视图并逐条报告。"""
     for i, _, _ in malformed_subtitles(source):
-        yield source.line(i, "副标题应写成 //---- 标题 ----。")
+        yield source.line(
+            i,
+            "已废止 //---- 副标题格式，请改用 17 个官方缩写标签 // TAG: 中文说明（如 // FSM:、// CTRL:、// DATA:、// RST:、// IO:、// CFG:、// NOTE:）。",
+        )
 
 
 if __name__ == "__main__":

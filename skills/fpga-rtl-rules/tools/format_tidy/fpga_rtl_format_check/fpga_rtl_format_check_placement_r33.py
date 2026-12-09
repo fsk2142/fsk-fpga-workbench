@@ -3,7 +3,7 @@
 
 import re
 from fpga_rtl_format_common import run
-from fpga_rtl_format_common.layout import SUBTITLE, blocks, directives, nearest_comments, standalone_comments
+from fpga_rtl_format_common.layout import blocks, directives, is_tag_heading, nearest_comments, standalone_comments
 
 
 RULE_ID = "R33"
@@ -13,9 +13,9 @@ COVERAGE = "partial"
 
 
 def check(source):
-    """比较相邻且有代码的同级副标题组及相邻过程块。"""
+    """比较相邻且有代码的同级副标题/标签组及相邻过程块。"""
     flagged = set()
-    headings = [row for row, text, _ in standalone_comments(source) if SUBTITLE.fullmatch(text)]
+    headings = [row for row, text, _ in standalone_comments(source) if is_tag_heading(text)]
     boundaries = sorted({i for row, _ in source.boxes for i in range(row - 1, row + 2)}
                         | {row for row, _, _ in directives(source)})
     for start, middle, stop in zip(headings, headings[1:], [*headings[2:], len(source.lines)]):

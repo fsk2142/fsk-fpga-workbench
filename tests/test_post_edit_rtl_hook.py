@@ -181,7 +181,7 @@ class PostEditHookTest(unittest.TestCase):
         self.assertTrue(any(item["path"] == "demo_top_prj/rtl/bad.sv" for item in problems), problems)
 
         clean_template = (PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv").read_text(encoding="utf-8")
-        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("//---- 数据采样 ----", "// TODO: 待清理", 1).encode("utf-8"))
+        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("// DATA: 输入使能、数据与输出端口", "// TODO: 待清理", 1).encode("utf-8"))
         self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
         feedback2, _ = self.run_hook(self.invocation(), invocation=True)
         problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]
@@ -214,7 +214,7 @@ class PostEditHookTest(unittest.TestCase):
         self.assertTrue(any(item["path"] == "demo_top_prj/rtl/bad.sv" for item in problems), problems)
 
         clean_template = (PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv").read_text(encoding="utf-8")
-        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("//---- 数据采样 ----", "// TODO: 待清理", 1).encode("utf-8"))
+        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("// DATA: 输入使能、数据与输出端口", "// TODO: 待清理", 1).encode("utf-8"))
         self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
         feedback2, _ = self.run_hook(self.invocation(), invocation=True)
         problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]

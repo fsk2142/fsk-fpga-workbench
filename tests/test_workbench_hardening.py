@@ -236,10 +236,10 @@ class WorkbenchHardeningTests(unittest.TestCase):
             m2_sv = (m2 / "rtl/m2.sv").read_text(encoding="utf-8")
             (m2 / "rtl/m2.sv").write_text(
                 m2_sv.replace(
-                    "//---- 数据位宽 ----",
-                    "//---- 时钟频率 ----\n"
+                    "// CFG: 数据位宽",
+                    "// CFG: 时钟频率\n"
                     "                parameter   integer                                 CLK_FREQ_HZ = 125_000_000,\n\n"
-                    "//---- 数据位宽 ----",
+                    "// CFG: 数据位宽",
                 ),
                 encoding="utf-8", newline="\n",
             )

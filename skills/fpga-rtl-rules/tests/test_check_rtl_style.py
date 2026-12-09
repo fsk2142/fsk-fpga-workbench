@@ -85,7 +85,7 @@ class HygieneTests(unittest.TestCase):
         self.assertEqual(r['status'], 'pass_checked_rules')
 
     def test_protected_block_comments_and_tool_comments_are_not_ordinary_layout(self):
-        for body in [b'/* protected\tcontent */\n', b'// verilator lint_off\tWIDTH\n', b'// fmt: ignore\t[V16]\n']:
+        for body in [b'/* protected\tcontent */\n', b'// verilator lint_off\tWIDTH\n']:
             with self.subTest(body=body):
                 self.assertEqual(self.check(GOOD + body)['status'], 'pass_checked_rules')
 
@@ -139,7 +139,7 @@ class HygieneTests(unittest.TestCase):
         self.assertEqual(self.check(b'/* Author : FSK\nmodule m;\n')['status'], 'unresolved')
 
     def test_known_external_and_test_paths_are_skipped_even_with_fsk(self):
-        for directory in ['vendor', 'generated', 'tb', 'backup', 'boards']:
+        for directory in ['vendor', 'generated', 'tb', 'backup']:
             with self.subTest(directory=directory):
                 self.assertEqual(self.check(name=directory + '/demo.sv')['status'], 'skipped')
 

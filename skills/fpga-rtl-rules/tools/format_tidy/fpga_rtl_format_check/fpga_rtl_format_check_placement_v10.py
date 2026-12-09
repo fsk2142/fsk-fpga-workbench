@@ -2,7 +2,7 @@
 """用途：检查 V10 块前副标题，输出可定位的源码诊断。"""
 
 from fpga_rtl_format_common import COMMENT_TAGS, COMMENT_TAG_RE, run
-from fpga_rtl_format_common.layout import SUBTITLE, blocks, nearest_comments
+from fpga_rtl_format_common.layout import blocks, nearest_comments
 
 
 RULE_ID = "V10"
@@ -12,8 +12,6 @@ COVERAGE = "partial"
 
 
 def _has_functional_comment(text: str) -> bool:
-    if SUBTITLE.fullmatch(text):
-        return True
     m = COMMENT_TAG_RE.match(text)
     return bool(m and m.group(1) in COMMENT_TAGS)
 
@@ -22,7 +20,10 @@ def check(source):
     """读取共享源码视图并逐条报告。"""
     for i in blocks(source):
         if not any(_has_functional_comment(source.lines[j].strip()) for j in nearest_comments(source, i)):
-            yield source.line(i, "实际过程块或子程序上方缺少相邻功能注释（请使用 // TAG: 中文说明，或兼容写法 //---- 功能名 ----）。")
+            yield source.line(
+                i,
+                "实际过程块或子程序上方缺少官方标签注释（须使用 17 个标签之一的 // TAG: 中文说明，如 // FSM:、// CTRL:、// DATA:、// RST:）。",
+            )
 
 
 if __name__ == "__main__":

@@ -232,7 +232,7 @@ def collect(root, core_report=None, live=False):
         clocking = "unknown"
         if metadata.get("is_package"):
             clocking = "package"
-        elif isinstance(declared, (dict, list)) and declared:
+        elif isinstance(declared, dict) and declared:
             clocking = "single_clock" if len(declared) == 1 else "multi_clock"
         cdc = module / "synth/report_cdc.tcl"
         result["modules"].append({

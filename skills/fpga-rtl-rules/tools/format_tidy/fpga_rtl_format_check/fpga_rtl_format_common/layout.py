@@ -4,7 +4,7 @@
 import re
 from bisect import bisect_left
 
-from . import DIRECTIVE, Finding
+from . import COMMENT_TAGS, COMMENT_TAG_RE, DIRECTIVE, Finding
 
 
 SECTIONS = ("Local Parameters", "Types", "Registers", "Combinational Logic", "Sequential Logic",
@@ -17,7 +17,7 @@ SUBLIKE = re.compile(r"//[ \t]*-{2,}[ \t]+\S")
 SUBTITLE_SHAPE = re.compile(
     r"//[ \t]*-{2,}(?:[ \t]+|(?!-))(?P<title>\S(?:.*?\S)?)(?:[ \t]+-+|-{2,})(?P<marker>[ \t]+#)?[ \t]*$"
 )
-ASSERTION_FIELD = re.compile(r"^[ \t]*//[ \t]*(用途|触发|失败|Purpose|Trigger|Failure)[ \t]*[:：][ \t]*(\S.*)$")
+ASSERTION_FIELD = re.compile(r"^[ \t]*//[ \t]*(ASSERT): (\S.*)$")
 PACKAGE_IMPORT = re.compile(r"\s*import\b[^;]*;")
 CONCURRENT_ASSERTION = re.compile(
     r"^[ \t]*(?:\w+[ \t]*:[ \t]*)?(assert|assume|cover)\s+property\s*\(", re.M
@@ -145,6 +145,12 @@ def subtitle_shape(value):
     if shape and shape["title"].strip("- \t"):
         return shape
     return None
+
+
+def is_tag_heading(value):
+    """识别 17 个官方 // TAG: 中文说明 块级标题注释。"""
+    m = COMMENT_TAG_RE.match(value.strip())
+    return bool(m and m.group(1) in COMMENT_TAGS)
 
 
 def concurrent_assertions(source):

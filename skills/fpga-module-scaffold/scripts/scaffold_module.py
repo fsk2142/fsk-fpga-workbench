@@ -162,7 +162,13 @@ def expand_domains(template, domains):
         block = re.sub(r"\b(i_clk|i_rst_n|i_en|i_data|o_data|data_d)\b",
                        lambda match: names[match[0]], template)
         if len(domains) > 1:
-            block = block.replace("//---- ", f"//---- 第{domain.index}时钟域")
+            block = re.sub(
+                r"^(\s*// [A-Z]{2,10}: )",
+                rf"\1第{domain.index}时钟域：",
+                block,
+                count=1,
+                flags=re.MULTILINE,
+            )
         blocks.append(block)
     return blocks
 
@@ -194,12 +200,16 @@ def render_rtl(name, domains, template, rtl_template):
             "// 各时钟域独立在正沿清零或采样，未使能时保持输出。",
         )
 
-    ports_start = text.index("//---- 时钟与复位 ----")
+    ports_start = text.index("// RST: 时钟与异步低有效复位")
     ports_end = text.index("\n    );", ports_start)
     ports = ",\n\n".join(expand_domains(text[ports_start:ports_end], domains))
     text = text[:ports_start] + ports + text[ports_end:]
-    for title in ("数据寄存", "输出连接", "使能采样"):
-        start = text.index(f"//---- {title} ----")
+    for heading in (
+        "// DATA: 内部数据与使能寄存信号",
+        "// IO: 输出端口直连",
+        "// CTRL: 使能与数据采样寄存器",
+    ):
+        start = text.index(heading)
         end = text.index("\n\n//====", start)
         text = text[:start] + "\n\n".join(expand_domains(text[start:end], domains)) + text[end:]
     return text
