@@ -139,6 +139,20 @@ class WorkbenchCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--dry-run", result.stdout)
 
+    def test_status_text_output_includes_habits_column(self):
+        unchecked = self.run_cli("status", str(self.project))
+        self.assertEqual(unchecked.returncode, 0, unchecked.stderr)
+        self.assertIn("--check", unchecked.stdout)
+
+        result = self.run_cli("status", str(self.project), "--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("提示：core/habits 列需加 --check", result.stdout)
+        lines = result.stdout.splitlines()
+        self.assertGreaterEqual(len(lines), 3, lines)
+        self.assertEqual(len(lines[1].split("\t")), 9, lines[1])
+        self.assertIn("habits", lines[1])
+        self.assertEqual(len(lines[2].split("\t")), 9, lines[2])
+
 
 if __name__ == "__main__":
     unittest.main()

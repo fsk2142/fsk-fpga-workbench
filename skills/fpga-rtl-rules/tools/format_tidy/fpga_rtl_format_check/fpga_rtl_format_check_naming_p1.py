@@ -20,7 +20,7 @@ COMPLETE_UNIT = True
 # 2026-11-26 之前这里把 `rgmii_` / `mdio_` 也写进豁免表。那让 eth_rgmii_io_xilinx7 的
 # 14 个普通并行端口（rgmii_txd_rise_i、rgmii_rxd_rise 等）完全绕过方向前缀检查，
 # 每轮都报 0。协议豁免只该覆盖「端口名本身带协议角色」的接口，不该覆盖普通信号。
-PROTOCOL_PREFIXES = ("s_axi_", "m_axi_", "s_axis_", "m_axis_")
+PROTOCOL_PREFIXES = ("s_axi_", "m_axi_", "s_axil_", "m_axil_", "s_axis_", "m_axis_")
 
 
 def protocol_prefixes(root=None):
@@ -35,7 +35,11 @@ def protocol_prefixes(root=None):
 def check(source):
     """读取共享源码视图并逐条报告。"""
     prefixes = protocol_prefixes(source.project_root)
-    for m in re.finditer(r"^[ \t]*(input|output|inout)[ \t]+(?:wire|logic|reg|tri)[ \t]+(?:\[[^\r\n\]]+\][ \t]*)*(\w+)[ \t]*(?:[,;]|\r?$)",source.code,re.M):
+    for m in re.finditer(
+        r"^[ \t]*(input|output|inout)[ \t]+(?:(?:var|signed|unsigned|wire|logic|reg|tri|bit|int|integer|\w+(?:::\w+)?)[ \t]+)*(?:\[[^\r\n\]]+\][ \t]*)*(\w+)(?:[ \t]*=[^,);\r\n]+)?[ \t]*(?:[,;)]|\r?$)",
+        source.code,
+        re.M,
+    ):
         if not is_module_header(source,m.start()):
             continue
         name=m[2]

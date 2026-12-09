@@ -14,8 +14,8 @@ COVERAGE = "partial"
 def check(source):
     """读取共享源码视图并逐条报告。"""
     for match in source.comments:
-        if re.match(r"/\*\s*(?:verilator\s+lint_(?:off|on)\b|coverage\s+(?:off|on)\b)",match[0],re.I):
-            yield Finding(*match.span(),"发现工程规则限制的工具抑制注释。")
+        if re.match(r"(?:/\*|//)\s*(?:verilator\s+lint_(?:off|on)\b|coverage\s+(?:off|on)\b)", match[0], re.I):
+            yield Finding(*match.span(), "发现工程规则限制的工具抑制注释。")
 
 
 if __name__ == "__main__":

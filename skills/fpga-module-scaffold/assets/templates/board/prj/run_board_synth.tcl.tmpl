@@ -1,0 +1,38 @@
+# ============================================================================ #
+# run_board_synth.tcl - Board-level synthesis (SSOT) for @@BOARD@@
+# ============================================================================ #
+set SCRIPT_DIR [file dirname [file normalize [info script]]]
+set ROOT       [file normalize [file join $SCRIPT_DIR ..]]
+set OUT_DIR    [expr {$argc >= 1 ? [file normalize [lindex $argv 0]] : [file join [file dirname $ROOT] build @@BOARD@@ synth]}]
+set RPT_DIR    [file join $ROOT doc reports]
+set TOP        "@@TOP@@"
+set PART       "@@PART@@"
+set XDC_FILE   [file join $ROOT xdc "${TOP}.xdc"]
+
+file mkdir $OUT_DIR
+file mkdir $RPT_DIR
+
+source [file join $SCRIPT_DIR rtl_sources.tcl]
+set ALL_RTL [concat $LIB_RTL $PRJ_CORE_RTL $PRJ_BOARD_RTL]
+if {[llength $ALL_RTL] == 0} {
+    puts stderr "\[run_board_synth\] ERROR: no RTL files found in rtl_sources.tcl"
+    exit 1
+}
+
+create_project "${TOP}_synth" [file join $OUT_DIR project] -part $PART -force
+add_files -fileset sources_1 -norecurse $ALL_RTL
+if {[llength $INC_DIRS] > 0} {
+    set_property include_dirs $INC_DIRS [get_filesets sources_1]
+}
+if {[file isfile $XDC_FILE]} {
+    add_files -fileset constrs_1 -norecurse $XDC_FILE
+}
+set_property top $TOP [get_filesets sources_1]
+update_compile_order -fileset sources_1
+
+synth_design -top $TOP -part $PART
+report_utilization    -file [file join $RPT_DIR utilization_synth.rpt]
+report_timing_summary -file [file join $RPT_DIR timing_summary_synth.rpt]
+close_project
+puts "\[run_board_synth\] PASS: $TOP"
+exit 0

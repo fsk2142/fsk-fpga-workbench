@@ -1,13 +1,17 @@
 # Run against the checkpoint from the current OOC synthesis.
 set synth_dir [file dirname [file normalize [info script]]]
-set checkpoint [file join $synth_dir @@MODULE@@.dcp]
+set module_dir [file dirname $synth_dir]
+set sub_dir [file dirname $module_dir]
+set checkpoint [file join $sub_dir build @@MODULE@@ synth @@MODULE@@.dcp]
+set report_dir [file join $synth_dir reports]
 if {![file isfile $checkpoint]} {
     puts stderr "Missing OOC checkpoint: $checkpoint"
     exit 2
 }
+file mkdir $report_dir
 if {[catch {
     open_checkpoint $checkpoint
-    report_cdc -file [file join $synth_dir cdc.rpt]
+    report_cdc -file [file join $report_dir cdc.rpt]
 } message]} {
     puts stderr "CDC report failed: $message"
     exit 1

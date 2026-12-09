@@ -1,0 +1,65 @@
+# ============================================================================ #
+# build_bit.tcl - Full Vivado batch flow: synth -> impl -> bitstream + .ltx
+# ============================================================================ #
+# Run from @@BOARD@@/:
+#   pwsh -NoProfile -File prj/run_vivado.ps1 -Step bit
+# ============================================================================ #
+
+set SCRIPT_DIR [file dirname [file normalize [info script]]]
+set ROOT       [file normalize [file join $SCRIPT_DIR ..]]
+set PRJ_NAME   "@@BOARD@@"
+set PRJ_DIR    [file join [file dirname $ROOT] build @@BOARD@@ vivado $PRJ_NAME]
+set PRJ_FILE   [file join $PRJ_DIR "${PRJ_NAME}.xpr"]
+set TOP        "@@TOP@@"
+set PART_EXP   "@@PART@@"
+set BIT_DIR    [file join $ROOT bit]
+set RPT_DIR    [file join $ROOT doc reports]
+set JOBS       4
+
+proc fail {msg} {
+    puts "\n\[build_bit\] ERROR: $msg"
+    exit 1
+}
+
+if {![file isfile $PRJ_FILE]} { fail "project not found: $PRJ_FILE" }
+file mkdir $BIT_DIR
+file mkdir $RPT_DIR
+
+open_project $PRJ_FILE
+if {[get_property PART [current_project]] ne $PART_EXP} { fail "part mismatch" }
+if {[get_property TOP [get_filesets sources_1]] ne $TOP} { fail "top mismatch" }
+
+reset_run synth_1
+foreach ip [get_ips] { generate_target all [get_ips $ip] }
+
+launch_runs synth_1 -jobs $JOBS
+wait_on_run synth_1
+if {[string first "synth_design Complete" [get_property STATUS [get_runs synth_1]]] < 0} {
+    fail "synthesis did not complete"
+}
+
+launch_runs impl_1 -to_step write_bitstream -jobs $JOBS
+wait_on_run impl_1
+if {[string first "write_bitstream Complete" [get_property STATUS [get_runs impl_1]]] < 0} {
+    fail "implementation/bitstream did not complete"
+}
+
+open_run impl_1
+report_utilization       -file [file join $RPT_DIR utilization_impl.rpt]
+report_timing_summary    -file [file join $RPT_DIR timing_summary_impl.rpt]
+report_drc               -file [file join $RPT_DIR drc_impl.rpt]
+report_clock_interaction -file [file join $RPT_DIR clock_interaction_impl.rpt]
+check_timing -verbose    -file [file join $RPT_DIR check_timing_impl.rpt]
+
+set impl_dir [get_property DIRECTORY [get_runs impl_1]]
+set bit_src [file join $impl_dir "${TOP}.bit"]
+if {![file isfile $bit_src]} { fail "missing bitstream: $bit_src" }
+file copy -force $bit_src [file join $BIT_DIR "${TOP}.bit"]
+set ltx_src [file join $impl_dir "${TOP}.ltx"]
+if {[file isfile $ltx_src]} {
+    file copy -force $ltx_src [file join $BIT_DIR "${TOP}.ltx"]
+}
+
+close_project
+puts "\n\[build_bit\] PASS: bit and reports archived."
+exit 0

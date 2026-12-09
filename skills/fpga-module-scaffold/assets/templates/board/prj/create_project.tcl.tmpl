@@ -1,0 +1,70 @@
+# ============================================================================ #
+# create_project.tcl - Create Vivado project for @@BOARD@@
+# ============================================================================ #
+# Run from @@BOARD@@/:
+#   pwsh -NoProfile -File prj/run_vivado.ps1 -Step create
+# ============================================================================ #
+
+set SCRIPT_DIR [file dirname [file normalize [info script]]]
+set ROOT       [file normalize [file join $SCRIPT_DIR ..]]
+set PRJ_NAME   "@@BOARD@@"
+set PRJ_DIR    [file join [file dirname $ROOT] build @@BOARD@@ vivado $PRJ_NAME]
+set PART       "@@PART@@"
+set TOP_NAME   "@@TOP@@"
+
+proc fail {msg} {
+    puts "\n\[create_project\] ERROR: $msg"
+    exit 1
+}
+
+foreach d {rtl xdc doc} {
+    if {![file isdirectory [file join $ROOT $d]]} {
+        fail "missing directory $d under $ROOT"
+    }
+}
+
+source [file join $SCRIPT_DIR rtl_sources.tcl]
+set ALL_RTL [concat $LIB_RTL $PRJ_CORE_RTL $PRJ_BOARD_RTL]
+if {[llength $ALL_RTL] == 0} {
+    fail "no RTL files found in rtl_sources.tcl"
+}
+set has_top 0
+foreach src_file $ALL_RTL {
+    if {[file isfile $src_file]} {
+        set fh [open $src_file r]
+        set content [read $fh]
+        close $fh
+        if {[regexp -line "^\\s*(?:macro)?module\\s+(?:(?:automatic|static)\\s+)?${TOP_NAME}\\b" $content]} {
+            set has_top 1
+            break
+        }
+    }
+}
+if {!$has_top} {
+    fail "top module '$TOP_NAME' declaration not found in ALL_RTL"
+}
+set XDC_FILE [file join $ROOT xdc "${TOP_NAME}.xdc"]
+
+file mkdir [file dirname $PRJ_DIR]
+create_project $PRJ_NAME $PRJ_DIR -part $PART -force
+
+if {[llength $ALL_RTL] > 0} {
+    add_files -fileset sources_1 -norecurse $ALL_RTL
+}
+if {[llength $INC_DIRS] > 0} {
+    set_property include_dirs $INC_DIRS [get_filesets sources_1]
+}
+if {[file isfile $XDC_FILE]} {
+    add_files -fileset constrs_1 -norecurse $XDC_FILE
+}
+set_property top $TOP_NAME [get_filesets sources_1]
+update_compile_order -fileset sources_1
+
+set top_now  [get_property TOP [get_filesets sources_1]]
+set part_now [get_property PART [current_project]]
+puts "\[create_project\] top=$top_now part=$part_now files=[llength $ALL_RTL]"
+if {$top_now ne $TOP_NAME} { fail "top is '$top_now', expected '$TOP_NAME'" }
+
+close_project
+puts "\n\[create_project\] PASS: project created at [string map {\\ /} [file join $PRJ_DIR ${PRJ_NAME}.xpr]]"
+exit 0

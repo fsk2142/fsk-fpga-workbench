@@ -11,44 +11,126 @@ if ($Only) {
     $benches = @($Only)
 }
 
+$moduleRoot = Split-Path $PSScriptRoot -Parent
+$subRoot = Split-Path $moduleRoot -Parent
+$buildDir = Join-Path $subRoot 'build\@@MODULE@@\verif'
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+
 $previousTop = $env:RUN_ONE_TOP
 $previousDir = $env:FSK_FPGA_VERIF_DIR
 $previousBuild = $env:FSK_FPGA_VERIF_BUILD
-$tempRoot = (Get-Item -LiteralPath ([IO.Path]::GetTempPath())).FullName
-$scratch = Join-Path $tempRoot ("fpga-scaffold-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $scratch | Out-Null
 $failed = $false
+$results = @()
+$env:FSK_FPGA_VERIF_DIR = $PSScriptRoot
+$vecDir = Join-Path $PSScriptRoot 'vectors'
+if (Test-Path -LiteralPath $vecDir -PathType Container) {
+    Get-ChildItem -LiteralPath $vecDir -File -Filter '*.txt' | Copy-Item -Destination $buildDir -Force
+}
 try {
-    $env:FSK_FPGA_VERIF_DIR = $PSScriptRoot
     foreach ($bench in $benches) {
         $env:RUN_ONE_TOP = $bench
-        $env:FSK_FPGA_VERIF_BUILD = Join-Path $scratch $bench
-        New-Item -ItemType Directory -Path $env:FSK_FPGA_VERIF_BUILD | Out-Null
-        $transcript = Join-Path $scratch "$bench.log"
-        $waveform = Join-Path $scratch "$bench.wlf"
-        & $simulator -c -l $transcript -wlf $waveform -do 'do [file join $::env(FSK_FPGA_VERIF_DIR) run.do]'
-        $status = $LASTEXITCODE
-        if (Test-Path -LiteralPath $transcript -PathType Leaf) {
-            Copy-Item -LiteralPath $transcript -Destination (Join-Path $PSScriptRoot "$bench.log") -Force
+        $benchBuild = Join-Path $buildDir $bench
+        $env:FSK_FPGA_VERIF_BUILD = $benchBuild
+        if (Test-Path -LiteralPath (Join-Path $benchBuild 'work')) {
+            Remove-Item -LiteralPath (Join-Path $benchBuild 'work') -Recurse -Force
+        }
+        $staleUcdb = Join-Path $benchBuild 'coverage.ucdb'
+        if (Test-Path -LiteralPath $staleUcdb) {
+            Remove-Item -LiteralPath $staleUcdb -Force
+        }
+        New-Item -ItemType Directory -Path $benchBuild -Force | Out-Null
+        $transcript = Join-Path $benchBuild "$bench.log"
+        $waveform = Join-Path $benchBuild "$bench.wlf"
+        Push-Location $benchBuild
+        try {
+            & $simulator -c -l $transcript -wlf $waveform -do 'do [file join $::env(FSK_FPGA_VERIF_DIR) run.do]'
+            $status = if ($null -eq $LASTEXITCODE) { 1 } else { $LASTEXITCODE }
+        } finally {
+            Pop-Location
         }
         if ($status -ne 0) {
             $failed = $true
             Write-Warning "$bench failed with exit code $status"
         }
-        elseif ($bench -eq 'tb_@@MODULE@@_cov') {
-            foreach ($report in @('coverage.ucdb', 'coverage.rpt')) {
-                Copy-Item -LiteralPath (Join-Path $env:FSK_FPGA_VERIF_BUILD $report) -Destination (Join-Path $PSScriptRoot $report) -Force
+        $checksVal = '-'
+        $errCount = $(if ($status -eq 0) { 0 } else { 1 })
+        $warnCount = 0
+        if (Test-Path -LiteralPath $transcript) {
+            $logRaw = Get-Content -LiteralPath $transcript -Raw
+            $chkMatches = [regex]::Matches($logRaw, '(?:checks executed:\s*(\d+)|(\d+)\s+checks executed)')
+            if ($chkMatches.Count -gt 0) {
+                $chkSum = 0
+                foreach ($m in $chkMatches) {
+                    $chkSum += [int]($(if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }))
+                }
+                $checksVal = "$chkSum"
+            }
+            $ewMatches = [regex]::Matches($logRaw, 'Errors:\s*(\d+),\s*Warnings:\s*(\d+)')
+            if ($ewMatches.Count -gt 0) {
+                $ew = $ewMatches[$ewMatches.Count - 1]
+                $errCount = [int]$ew.Groups[1].Value
+                $warnCount = [int]$ew.Groups[2].Value
+            }
+        }
+        $results += [ordered]@{
+            name = $bench
+            status = $(if ($status -eq 0 -and $errCount -eq 0) { 'PASS' } else { 'FAIL' })
+            checks = $checksVal
+            errors = $errCount
+            warnings = $warnCount
+        }
+    }
+    $funcCov = '见 ../build/@@MODULE@@/verif/tb_@@MODULE@@_cov/coverage.rpt'
+    $structCov = '见 ../build/@@MODULE@@/verif/tb_@@MODULE@@_cov/coverage.ucdb'
+    $covUcdb = Join-Path $buildDir 'tb_@@MODULE@@_cov\coverage.ucdb'
+    $covIni = Join-Path $buildDir 'tb_@@MODULE@@_cov\modelsim.ini'
+    $vcoverCmd = Get-Command -Name 'vcover' -CommandType Application -ErrorAction SilentlyContinue
+    if ((Test-Path -LiteralPath $covUcdb) -and $vcoverCmd) {
+        $covDetailPath = Join-Path $buildDir 'tb_@@MODULE@@_cov\coverage.txt'
+        $covSumPath = Join-Path $buildDir 'tb_@@MODULE@@_cov\coverage_summary.txt'
+        $vcoverIniArgs = if (Test-Path -LiteralPath $covIni) { @('-modelsimini', $covIni) } else { @() }
+        & $vcoverCmd.Source report @vcoverIniArgs -cvg -details $covUcdb | Set-Content -Encoding utf8 $covDetailPath
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $covDetailPath)) {
+            $covRaw = Get-Content -LiteralPath $covDetailPath -Raw
+            $mFc = [regex]::Match($covRaw, 'TOTAL COVERGROUP COVERAGE:\s*([0-9.]+%)')
+            if ($mFc.Success) { $funcCov = $mFc.Groups[1].Value }
+        }
+        & $vcoverCmd.Source report @vcoverIniArgs -summary $covUcdb | Set-Content -Encoding utf8 $covSumPath
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $covSumPath)) {
+            $sumRaw = Get-Content -LiteralPath $covSumPath -Raw
+            $parts = @()
+            foreach ($pair in @(
+                @('Stmt', 'Statements\s+\d+\s+\d+\s+\d+\s+\d+\s+([0-9.]+%)'),
+                @('Branch', 'Branches\s+\d+\s+\d+\s+\d+\s+\d+\s+([0-9.]+%)'),
+                @('Cond', 'Conditions\s+\d+\s+\d+\s+\d+\s+\d+\s+([0-9.]+%)')
+            )) {
+                $mm = [regex]::Match($sumRaw, $pair[1])
+                if ($mm.Success) { $parts += "$($pair[0]) $($mm.Groups[1].Value)" }
+            }
+            $mTot = [regex]::Match($sumRaw, 'Total coverage \(filtered view\):\s*([0-9.]+%)')
+            if ($parts.Count -gt 0 -or $mTot.Success) {
+                $sStr = ($parts -join ' / ')
+                if ($mTot.Success) {
+                    $structCov = $(if ($sStr) { "$sStr (Total $($mTot.Groups[1].Value))" } else { "Total $($mTot.Groups[1].Value)" })
+                } else {
+                    $structCov = $sStr
+                }
             }
         }
     }
+    $summary = [ordered]@{
+        status = $(if ($failed) { 'FAIL' } else { 'PASS' })
+        date = (Get-Date -Format 'yyyy-MM-dd')
+        tool = 'QuestaSim'
+        benches = $results
+        functional_coverage = $funcCov
+        structural_coverage = $structCov
+    }
+    $summary | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $buildDir 'summary.json')
 }
 finally {
     $env:RUN_ONE_TOP = $previousTop
     $env:FSK_FPGA_VERIF_DIR = $previousDir
     $env:FSK_FPGA_VERIF_BUILD = $previousBuild
-    $cleanup = Get-Item -LiteralPath $scratch
-    if ($cleanup.Parent.FullName -eq $tempRoot -and $cleanup.Name -like 'fpga-scaffold-*') {
-        Remove-Item -LiteralPath $cleanup.FullName -Recurse -Force
-    }
 }
 exit [int]$failed

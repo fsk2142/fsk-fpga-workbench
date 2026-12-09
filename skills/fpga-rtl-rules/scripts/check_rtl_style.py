@@ -10,8 +10,9 @@ import re
 import sys
 import unicodedata
 
+_TOTAL_RULES = 121
 SUPPORTED = ['R01', 'R02', 'R61', 'V16']
-NOT_CHECKED = 'V15 显示行宽、其他 116 条规则、HDL 语法、端口绑定、功能、CDC、综合及时序均未由本脚本检查。'
+NOT_CHECKED = f'V15 显示行宽、其他 {_TOTAL_RULES - len(SUPPORTED)} 条规则、HDL 语法、端口绑定、功能、CDC、综合及时序均未由本脚本检查。'
 EXCLUDED_PARTS = {'vendor', 'third_party', 'third-party', 'generated', 'ip',
                   'tb', 'testbench', 'testbenches', 'tests', 'backup', 'backups',
                   'board', 'boards', '.git'}

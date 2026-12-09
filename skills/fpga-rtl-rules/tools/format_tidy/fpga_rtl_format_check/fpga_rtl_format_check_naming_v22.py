@@ -99,9 +99,9 @@ def check(source):
                 yield Finding(*declaration.span("name"), f"{name} 使用了不允许的打拍尾缀，请按信号用途和实际阶段命名。")
             continue
         ranges = re.findall(r"\[[^\]]+\]", declaration["width"])
-        control = all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges) and not stem.endswith(
-            ("_data", "_tdata", "_byte", "_payload")
-        )
+        is_single_bit = all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)
+        is_data_stem = stem.endswith(("_data", "_tdata", "_byte", "_payload", "_word", "_pkt", "_frame", "_pixel", "_img"))
+        control = is_single_bit and not is_data_stem
         suffix = "_" + "r" * stage if control else "_d" if stage == 1 else f"_stage{stage}_d"
         target = stem + suffix
         if name != target:

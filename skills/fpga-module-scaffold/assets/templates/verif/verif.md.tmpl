@@ -1,20 +1,31 @@
-# @@MODULE@@ 验证记录
+# @@MODULE@@ — 验证与覆盖率报告
 
-## 1. 复现
+- **结论**：未运行 ｜ **日期**：- ｜ **工具**：QuestaSim
 
-从模块根目录运行，要求可执行的 QuestaSim `vsim` 与相应许可证。
+## 1. 复现命令
 
 ```powershell
 pwsh -NoProfile -File verif/run_all.ps1
-pwsh -NoProfile -File verif/run_all.ps1 -Only tb_@@MODULE@@_cov
 ```
 
-可用 `-Vsim <path>` 指定本机可执行文件。脚本在临时目录编译显式 RTL 源清单，运行后将日志和覆盖报告写入 `verif/`。增加依赖时按顺序补入 `run.do`。
+产物（`work/`、日志、UCDB 与 `summary.json`）默认写入 `../build/@@MODULE@@/verif/`。
 
-## 2. 功能检查
+## 2. 仿真结果
 
-未运行。`tb_@@MODULE@@` @@VERIF_CHECKS@@。验证日志写入 `verif/tb_@@MODULE@@.log`。
+| 顶层 TB | 结论 | 检查项数 / 向量 | Errors | Warnings |
+| --- | --- | --- | ---: | ---: |
+| `tb_@@MODULE@@` | 未运行 | - | - | - |
+| `tb_@@MODULE@@_cov` | 未运行 | - | - | - |
 
-## 3. 功能覆盖
+## 3. 覆盖率汇总
 
-未运行。`tb_@@MODULE@@_cov` 与功能 TB 共享激励和判定，并@@VERIF_COVERAGE@@。日志和覆盖证据为 `verif/tb_@@MODULE@@_cov.log`、`verif/coverage.ucdb` 和 `verif/coverage.rpt`。
+- **功能覆盖**：未运行（@@VERIF_COVERAGE@@）
+- **结构覆盖**：未运行
+
+## 4. 关键验证场景
+
+- @@VERIF_CHECKS@@
+
+## 5. 验证边界与未覆盖项
+
+- 模块级独立仿真使用 BFM/模型端点，真实器件管脚与板级外设行为留待板级工程验证。

@@ -5,13 +5,15 @@ description: "补仿真 TB、排查 QuestaSim 报错、看波形或查覆盖率�
 
 # FPGA 模块验证
 
-从模块标记读取规格路径，先确认接口、时钟域、复位、参数和本次改动的验收场景。检查既有脚本、显式编译顺序、include 路径、厂商仿真库和仿真顶层。若只需编写测试，交付对应测试和复现命令。
+从 `.fpga-workbench.json` 读取规格路径，先确认接口、时钟域、复位、参数和本次改动的验收场景。检查既有脚本、显式编译顺序、include 路径、仿真模型和仿真顶层。
 
-## 功能、覆盖与专项用例
+## 目录与功能、覆盖分层
 
-- `tb_<module>.sv` 验证主功能、协议边界、复位和失败路径。每项使用可观测的预期值，失败发出明确的错误与退出状态。
-- `tb_<module>_cov.sv` 验证场景命中，按项目实际机制记录 covergroup、断言或显式功能计数。功能覆盖与 UCDB 的结构覆盖分别报告。
-- `<module>_tb_common.svh` 共享模型、采样与断言辅助代码。保留各顶层的独立启动、日志和退出状态。专项 `*_probe.sv` 只随对应复现用例运行。
-- `run.do` 显式选择设计源、顶层与结果。compile、elaboration、运行和判定都须有效。Questa 命令或日志中的失败应传播到 `run_all.ps1`。已有项目保留实际参数和编译清单。
+- `tb_<module>.sv`：验证主功能、协议边界、复位和失败路径，失败发出明确错误与非零退出码。
+- `tb_<module>_cov.sv`：验证场景命中，记录 covergroup / 断言或显式功能计数。功能覆盖与 UCDB 结构覆盖分别报告。
+- `<module>_tb_common.svh`：共享模型、采样与断言辅助代码。
+- 拆分场景与长期专项探针统一放 `verif/cases/`；专用仿真模型与原语桩放 `verif/models/`；向量生成与比对脚本放 `verif/scripts/`；纯手工静态金标放 `verif/vectors/`。
+- `run.do` 与 `run_all.ps1` 强制把 `work/`、`modelsim.ini`、日志、`*.wlf`、`coverage.ucdb`、生成的向量与 `summary.json` 输出到 `../build/<module>/verif/`。
+- **`modelsim.ini` 只读引用铁律**：严禁修改或复制软件安装目录的 `modelsim.ini`（禁止 `vmap -c` / `file copy`）；必须在 `../build/<module>/verif/modelsim.ini` 仅新建增量配置，以 `others = <QuestaSim>/modelsim.ini` 只读引用软件库，额外映射库仅新增于该增量文件，且所有 `vlog`/`vsim` 显式传 `-modelsimini`。
 
-在模块根目录可用 PowerShell 7 调用脚手架的 `pwsh -NoProfile -File verif/run_all.ps1`。用 `-Only tb_<module>` 或 `-Only tb_<module>_cov` 单跑。先确认实际 `vsim` 路径和许可。用户授权运行时，捕获这次命令的退出码和新生成的日志。将功能、场景覆盖、结构覆盖和未运行项分别写入 `verif/verif.md`，更新 `spec/lint.md` 第 2 节并链接证据。
+在模块根目录可用 PowerShell 7 调用 `pwsh -NoProfile -File verif/run_all.ps1`。运行后使用 `fsk_wb.py doc update-verif <module>` 与 `fsk_wb.py doc sync-lint <module> --check` 自动刷新 `verif/verif.md` 与 `spec/lint.md`，严禁手工抄写或编造覆盖率数字。

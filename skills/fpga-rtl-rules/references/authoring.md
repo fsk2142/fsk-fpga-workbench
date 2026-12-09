@@ -25,7 +25,7 @@
 | 内容 | 必须采用的写法 |
 | --- | --- |
 | 文件头尾 | 八字段，86 列框；完整文件首 `resetall`、`timescale 1ns/1ps`、`default_nettype none`，末尾恢复指令 |
-| 十节 | Local Parameters、Types、Registers、Combinational Logic、Sequential Logic、Functions Module、Task Module、Module Instantiation、Assertions、Other；顺序固定，空节 `// None.` |
+| 章节骨架 | 模块必须包含 `Interface`（位于 `` `default_nettype none `` 空一行后、`module` 声明正上方）及体内十节：Local Parameters、Types、Registers、Combinational Logic、Sequential Logic、Functions Module、Task Module、Module Instantiation、Assertions、Other；包保留该十节；顺序固定，空节 `// None.` |
 | 声明 | 方向第 5 列、类型第 17 列、前置位宽第 25 列、名称第 69 列；字段过长按四空格列位顺延 |
 | 正文 | 简体中文说明真实功能，副标题 `//---- 功能名称 ----`；不写占位逻辑或虚设断言 |
 | 逻辑 | 模块直属逻辑顶格，块体每层 4 空格；一个过程只写一个模块级基信号；时序非阻塞、组合阻塞 |

@@ -10,7 +10,7 @@ from . import DIRECTIVE, Finding
 SECTIONS = ("Local Parameters", "Types", "Registers", "Combinational Logic", "Sequential Logic",
             "Functions Module", "Task Module", "Module Instantiation", "Assertions", "Other")
 INTERFACE_SECTIONS = ("Local Parameters", "Types", "Signals", "Modports", "Assertions", "Other")
-OPTIONAL = {"Interface", "Debug core"}
+OPTIONAL = {"Debug core"}
 HEADER = ("File Name", "Module Name", "Created Date", "Updated Date", "Version", "Author", "Copyright", "Open Source")
 SUBTITLE = re.compile(r"//---- \S(?:.*\S)? ----[ \t]*$")
 SUBLIKE = re.compile(r"//[ \t]*-{2,}[ \t]+\S")
@@ -86,18 +86,31 @@ def epilogue(source):
 
 
 def section_groups(source):
-    """每个编译单元独立取得标题列表。"""
+    """每个编译单元独立取得标题列表；module 上方紧邻的 Interface 框归入该单元首部。"""
+    unit_ends = [source.point(m.start())["line"] - 1
+                 for m in re.finditer(r"^[ \t]*end(?:module|package|interface)\b", source.code, re.M)]
     for i, unit in enumerate(source.units):
         start = source.point(unit.start(1))["line"] - 1
         end = source.point(source.units[i+1].start(1))["line"] - 1 if i+1 < len(source.units) else len(source.lines)
-        yield start, end, [(row, label) for row, label in source.boxes if start < row < end]
+        pre_limit = max((row for row in unit_ends if row < start), default=-1)
+        pre_boxes = [(row, label) for row, label in source.boxes if pre_limit < row < start and label == "Interface"]
+        body_boxes = [(row, label) for row, label in source.boxes if start < row < end]
+        yield start, end, [*pre_boxes, *body_boxes]
 
 
 def section_orders(source):
     """按编译单元首行提供必需及可选框的顺序。"""
-    return {source.point(unit.start(1))["line"] - 1:
-            INTERFACE_SECTIONS if unit[0].split()[0] == "interface" else ("Interface", *SECTIONS, "Debug core")
-            for unit in source.units}
+    orders = {}
+    for unit in source.units:
+        start = source.point(unit.start(1))["line"] - 1
+        kw = unit[0].split()[0]
+        if kw == "interface":
+            orders[start] = INTERFACE_SECTIONS
+        elif kw == "package":
+            orders[start] = (*SECTIONS, "Debug core")
+        else:
+            orders[start] = ("Interface", *SECTIONS, "Debug core")
+    return orders
 
 
 def nearest_comments(source, i):

@@ -5,9 +5,10 @@ description: "核对子系统集成、板级参考工程、定版清单或交接
 
 # 子系统集成与交接
 
-从子系统根的 README、HANDOFF、模块标记和选定板级工程定位本次交接对象。按实际架构核对模块清单、端口映射、器件、时钟域、编译顺序和生成的 IP。区分模块 OOC 与板级综合和实现。
+从子系统根的 `README.md`、`HANDOFF.md`、`.fpga-workbench.json` 和板级参考工程定位本次交接对象。
 
-- 编辑板级参考工程时核对 `prj/create_project.tcl` 的相对源与 XDC 顺序、`prj/ip_cfg.tcl` 的 IP 配置、`prj/build_bit.tcl` 的实现及交付路径。需要板级控制时再读取 `prj/board_ctrl.tcl`。板级编程和上板操作须在用户明确请求的范围内。
-- README 更新模块索引、架构和时钟域图的事实。HANDOFF 记录来源版本、目标环境、交付路径、可复现命令、尚待验证事项和实际基线。
-- 按证据阶段汇总格式检查、断言和覆盖、CDC、资源及 WNS/WHS。保留报告路径、项目、器件、工具版本和运行日期。历史基线注明来源。实板结论只来自可追溯的实板记录。
-- 回查文档相对路径、模块清单与交付项是否存在。代码提交、远程发布和发包按当前任务的授权范围执行。
+- 板级工程遵循 SSOT 原则：**严禁向 `*_top_prj/rtl/` 拷贝上游模块 RTL 镜像**，所有上游源码由 `prj/rtl_sources.tcl` 通过相对路径引用，被 `prj/create_project.tcl`、`prj/run_board_synth.tcl` 与 `verif/run.do` 共同消费。
+- **板级调试防污染准则**：板级在线调试观测优先使用 `(* mark_debug = "true" *)` 配合 Vivado `Set Up Debug` / `create_debug_core` 创建 ILA，避免在 RTL 中直接例化 ILA IP 核；交互控制优先复用现有通道（AXI4-Lite/UART），确需 VIO IP 时须隔离在 `rtl/board/` 的 `` `ifdef SYNTHESIS `` 保护块内，并在 `verif/verif.md` 第 5 节明确联合仿真的 DUT 边界。
+- Vivado 工程目录、`.Xil/`、`.vivado-ai/`、`*.log`、`*.jou` 一律输出到 `build/`；最新实现报告归档到 `doc/reports/`，交付比特流归档到 `bit/`。
+- `README.md`、`doc/impl.md`、`doc/board_bringup.md` 实行原地覆盖写，禁止新建带日期的过程流水账 `.md`；板级实现后调用 `fsk_wb.py doc update-impl <board_prj>` 自动回填 `doc/impl.md`，实板测试证据记入 `doc/board_bringup.md` 第 2 节基线表，修订历史记入 `README.md` 第 3 节，踩坑记录记入 `doc/pitfalls.md`。
+- 交付前必须运行 `fsk_wb.py status <subsystem> --check` 与 `fsk_wb.py doctor <subsystem> --strict`，确认全部模块 `core` 与 `habits` 门禁通过、证据最新且无卫生违规。

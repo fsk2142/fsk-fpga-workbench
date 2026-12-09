@@ -161,7 +161,7 @@ class PostEditHookTest(unittest.TestCase):
             self.event(self.write("ip/rtl/bad.sv")),
             self.event(self.write("mod/rtl/tb_bad.sv")),
             self.event(self.write("mod/rtl/bad_probe.sv")),
-            self.event(self.write("demo_top_prj/rtl/bad.sv")),
+            self.event(self.write("demo_top_prj/rtl/demo_slave.sv", b"module demo_slave;\nendmodule\n")),
         ]
         artifact = self.event(path)
         artifact["toolCall"]["args"]["IsArtifact"] = True
@@ -170,6 +170,22 @@ class PostEditHookTest(unittest.TestCase):
             with self.subTest(event=event):
                 self.assertEqual(self.run_hook(event), ({}, ""))
         self.assertEqual(list(self.artifacts.iterdir()), [])
+
+    def test_board_fsk_rtl_and_habits_v26_are_reported(self):
+        board_bad = self.write("demo_top_prj/rtl/bad.sv")
+        self.assertEqual(self.run_hook(self.event(board_bad)), ({}, ""))
+        feedback, stderr = self.run_hook(self.invocation(), invocation=True)
+        self.assertEqual(stderr, "")
+        message = feedback["injectSteps"][0]["systemMessage"]["systemMessage"]
+        problems = json.loads(message.split("\n", 1)[1])["diagnostics"]
+        self.assertTrue(any(item["path"] == "demo_top_prj/rtl/bad.sv" for item in problems), problems)
+
+        clean_template = (PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv").read_text(encoding="utf-8")
+        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("//---- 数据采样 ----", "// TODO: 待清理", 1).encode("utf-8"))
+        self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
+        feedback2, _ = self.run_hook(self.invocation(), invocation=True)
+        problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]
+        self.assertTrue(any(item["rule"] == "V26" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
 
     def test_report_falls_back_to_stderr_without_scoped_artifact_directory(self):
         path = self.write("mod/rtl/bad.sv")
@@ -187,6 +203,22 @@ class PostEditHookTest(unittest.TestCase):
                 self.assertTrue(json.loads(stderr)["diagnostics"])
         self.assertEqual(list(self.artifacts.iterdir()), [])
         self.assertEqual(len(list((self.workspace / self.conversation).iterdir())), 1)
+
+    def test_board_fsk_rtl_and_habits_v26_are_reported(self):
+        board_bad = self.write("demo_top_prj/rtl/bad.sv")
+        self.assertEqual(self.run_hook(self.event(board_bad)), ({}, ""))
+        feedback, stderr = self.run_hook(self.invocation(), invocation=True)
+        self.assertEqual(stderr, "")
+        message = feedback["injectSteps"][0]["systemMessage"]["systemMessage"]
+        problems = json.loads(message.split("\n", 1)[1])["diagnostics"]
+        self.assertTrue(any(item["path"] == "demo_top_prj/rtl/bad.sv" for item in problems), problems)
+
+        clean_template = (PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv").read_text(encoding="utf-8")
+        todo_rtl = self.write("mod/rtl/todo_check.sv", clean_template.replace("//---- 数据采样 ----", "// TODO: 待清理", 1).encode("utf-8"))
+        self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
+        feedback2, _ = self.run_hook(self.invocation(), invocation=True)
+        problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]
+        self.assertTrue(any(item["rule"] == "V26" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
 
     def link_directory(self, linked, target):
         if os.name == "nt":

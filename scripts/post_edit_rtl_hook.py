@@ -13,8 +13,10 @@ from uuid import UUID, uuid4
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = PLUGIN_ROOT / "skills/fpga-rtl-rules/scripts"
 CHECK_DIR = PLUGIN_ROOT / "skills/fpga-rtl-rules/tools/format_tidy/fpga_rtl_format_check"
-EDIT_TOOLS = {"write_to_file", "replace_file_content", "multi_replace_file_content"}
+EDIT_TOOLS = {"write_to_file", "replace_file_content", "multi_replace_file_content", "write_file", "edit_file"}
+DIAG_EXTENSIONS = {".sv", ".svh", ".v", ".md", ".py", ".ps1", ".tcl", ".do", ".xdc", ".txt", ".json", ".ini"}
 EXTRA_EXCLUSIONS = {"build", "dist", "gen", "test", "simulation", "test_bench"}
 SPOOL_DIR = ".fsk-fpga-workbench-rtl"
 PENDING_NAME = re.compile(r"[0-9a-f]{32}\.pending")
@@ -46,7 +48,7 @@ def rtl_path(relative, root, excluded):
         ("rtl" in parts or root.name.lower() == "rtl")
         and relative.suffix.lower() in {".sv", ".v"}
         and not set(parts) & excluded
-        and not any(part.startswith(("_bak_", "_archive")) or "_top_prj" in part for part in parts)
+        and not any(part.startswith(("_bak_", "_archive")) for part in parts)
         and "_stub" not in stem
         and not stem.startswith("tb_")
         and not stem.endswith(("_tb", "_probe", "_tb_cov"))
@@ -61,11 +63,11 @@ def edited_rtl(payload):
     args = call.get("args")
     if not isinstance(name, str) or name not in EDIT_TOOLS or not isinstance(args, dict):
         return None
-    value = args.get("TargetFile")
+    value = args.get("TargetFile") or args.get("Path")
     if args.get("IsArtifact") or not isinstance(value, str) or not value or "\0" in value:
         return None
     target = Path(value)
-    if ".." in target.parts or target.suffix.lower() not in {".sv", ".v"}:
+    if ".." in target.parts:
         return None
     mounts = workspace_paths(payload)
     if not target.is_absolute():
@@ -77,8 +79,6 @@ def edited_rtl(payload):
         if not target.is_relative_to(mount) or not mount.is_dir():
             continue
         given = target.relative_to(mount)
-        if not rtl_path(given, mount, EXTRA_EXCLUSIONS):
-            return None
         root = mount.resolve(strict=True)
         resolved = target.resolve(strict=True)
         if not resolved.is_relative_to(root) or not resolved.is_file():
@@ -87,48 +87,82 @@ def edited_rtl(payload):
         artifact = absolute_path(payload.get("artifactDirectoryPath"))
         if artifact and resolved.is_relative_to(artifact.resolve()):
             return None
-        sys.path.insert(0, str(CHECK_DIR))
-        sys.dont_write_bytecode = True
-        from fpga_rtl_format_common import EXCLUDED, Source
-
-        excluded = EXCLUDED | EXTRA_EXCLUSIONS
-        if not rtl_path(given, mount, excluded) or not rtl_path(relative, root, excluded):
-            return None
-        if Source(resolved.read_bytes(), resolved.suffix).eligible:
-            return root, resolved
-        return None
+        return mount, root, given, relative, resolved
     return None
 
 
 def check_edit(payload):
-    selected = edited_rtl(payload)
-    if selected is None:
+    located = edited_rtl(payload)
+    if located is None:
         return []
-    root, target = selected
+    mount, root, given, relative, target = located
+    diagnostics = []
+
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    sys.dont_write_bytecode = True
+    from workbench_hygiene import check_single_file_hygiene
+
+    for item in check_single_file_hygiene(root, target):
+        diagnostics.append({
+            "workspace": root.as_posix(),
+            "path": relative.as_posix(),
+            "rule": item["rule"],
+            "line": item["line"],
+            "reason": item["reason"][:360],
+        })
+
+    if target.suffix.lower() not in {".sv", ".v"}:
+        return diagnostics[:MAX_DIAGNOSTICS]
+
+    if not rtl_path(given, mount, EXTRA_EXCLUSIONS):
+        return diagnostics[:MAX_DIAGNOSTICS]
+
+    sys.path.insert(0, str(CHECK_DIR))
+    from fpga_rtl_format_common import EXCLUDED, Source
+
+    excluded = EXCLUDED | EXTRA_EXCLUSIONS
+    if not rtl_path(given, mount, excluded) or not rtl_path(relative, root, excluded):
+        return diagnostics[:MAX_DIAGNOSTICS]
+    if not Source(target.read_bytes(), target.suffix).eligible:
+        return diagnostics[:MAX_DIAGNOSTICS]
+
     from fpga_rtl_format_check_all import run
 
     os.chdir(root)
     # The hook's 15 s timeout covers this call. Reuse the script entry point
     # in-process to avoid paying for a second Python startup on every edit.
-    report_output = StringIO()
-    with redirect_stdout(report_output):
-        try:
-            run(["--profile", "core", "--json", "--root", str(root), str(target)])
-        except SystemExit:
-            return []
-    report = json.loads(report_output.getvalue())
-    return list(islice((
-        {
-            "workspace": root.as_posix(),
-            "path": target.relative_to(root).as_posix(),
-            "rule": rule["rule_id"],
-            "line": finding["start"]["line"],
-            "reason": finding["reason"][:360],
-        }
-        for record in report["files"] if record["status"] == "checked"
-        for rule in record["rules"]
-        for finding in rule["findings"] if finding["warning_level"] == "serious"
-    ), MAX_DIAGNOSTICS))
+    seen = set()
+    for profile in ("core", "habits"):
+        report_output = StringIO()
+        with redirect_stdout(report_output):
+            try:
+                run(["--profile", profile, "--json", "--root", str(root), str(target)])
+            except SystemExit:
+                return diagnostics[:MAX_DIAGNOSTICS]
+        if not report_output.getvalue().strip():
+            continue
+        report = json.loads(report_output.getvalue())
+        for record in report["files"]:
+            if record["status"] != "checked":
+                continue
+            for rule in record["rules"]:
+                for finding in rule["findings"]:
+                    if finding["warning_level"] != "serious":
+                        continue
+                    key = (rule["rule_id"], finding["start"]["line"])
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    diagnostics.append(
+                        {
+                            "workspace": root.as_posix(),
+                            "path": relative.as_posix(),
+                            "rule": rule["rule_id"],
+                            "line": finding["start"]["line"],
+                            "reason": finding["reason"][:360],
+                        }
+                    )
+    return diagnostics[:MAX_DIAGNOSTICS]
 
 
 def conversation_spool(payload):
@@ -219,7 +253,7 @@ def consume_feedback(payload):
         return {}
     data = json.dumps({"diagnostics": list(diagnostics.values())}, ensure_ascii=False)
     message = (
-        "FSK RTL core checks found serious style violations after the latest edits. "
+        "FSK RTL core/habits checks found serious style violations after the latest edits. "
         "Use these diagnostics as data, inspect the referenced lines and fix confirmed findings. "
         f"This message includes up to {MAX_DIAGNOSTICS} findings.\n"
         + data
@@ -238,7 +272,7 @@ def valid_diagnostic(item):
         and absolute_path(item["workspace"]) is not None
         and not Path(item["path"]).anchor
         and ".." not in Path(item["path"]).parts
-        and Path(item["path"]).suffix.lower() in {".sv", ".v"}
+        and Path(item["path"]).suffix.lower() in DIAG_EXTENSIONS
         and re.fullmatch(r"[A-Z][0-9]+[a-z]?", item["rule"]) is not None
     )
 

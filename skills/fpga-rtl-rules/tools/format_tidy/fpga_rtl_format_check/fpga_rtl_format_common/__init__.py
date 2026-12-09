@@ -22,8 +22,19 @@ from functools import lru_cache
 HOME = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = HOME.parent.parent
 EXTENSIONS = {".sv", ".svh", ".v", ".vh"}
-CORE_RULES = tuple("R01 R02 R03 R04 R05 R06 R22 R26 R32 R46 R61 R62 R63 V1 V2 V5 V15 V16 N1 N2 N3 N4 N5 N6".split())
-EXCLUDED = {".git", ".xil", ".tmp", "ip", "sim", "verif", "selftest", "tools", "sch",
+COMMENT_TAGS = frozenset({
+    "INST", "IO", "CFG", "REG", "FSM", "CDC", "TIMING", "PIPE", "MEM",
+    "PROTO", "RST", "SAFE", "CTRL", "DATA", "ASSUME", "ASSERT", "NOTE",
+})
+BLOCKING_COMMENT_TAGS = frozenset({"TODO", "FIXME", "NEC", "HACK", "TEMP", "DEBUG", "XXX"})
+COMMENT_TAG_RE = re.compile(r"^//[ \t]*([A-Z]{2,10}): (\S.*)$")
+CORE_RULES = tuple(
+    "R01 R02 R03 R04 R05 R06 R07 R08 R22 R23 R24 R25 R26 R27 R28 R32 R33 R34 R46 R52 R59 R61 R62 R63 "
+    "V1 V2 V3 V5 V6 V7 V10 V10b V15 V16 N1 N2 N3 N4 N5 N6".split()
+)
+HABITS_RULES = tuple("P1 V9 V14 V17 V20 V21 V22 V23 V24 V26 R09 R15 R16 R18 R57 R65 F1 F2 O02".split())
+WAIVABLE_RULES = frozenset(HABITS_RULES)
+EXCLUDED = {".git", ".xil", ".tmp", "build", "ip", "sim", "verif", "selftest", "tools", "sch",
             "logs", "reports", "archive", "_bak", "_baseline", "_scratch", "work", ".format-tidy",
             "vendor", "third_party", "third-party", "generated", "board", "boards",
             "tb", "testbench", "testbenches", "tests", "backup", "backups",
@@ -35,7 +46,7 @@ PROTECTED = re.compile(
     r'|(?P<string>"(?:\\[\s\S]|[^"\\\r\n])*(?:"|(?=\r?$)))'
     r'|(?P<escaped>\\[^\s]+)', re.M)
 DIRECTIVE = re.compile(r"^\s*\x60(\w+)(?:[ \t]+([^\r\n]*))?")
-INLINE_WAIVER = re.compile(r"^//[ \t]*fmt:[ \t]*ignore[ \t]*\[([^\]]+)\](?:[ \t]+(.*))?$")
+INLINE_WAIVER = re.compile(r"^//[ \t]*(?:WAIVE|FSK_WAIVE|fmt:[ \t]*ignore)[ \t]*\[([^\]]+)\][ \t]*[:：]?[ \t]*(.*)$")
 
 
 @dataclass(frozen=True)
@@ -100,10 +111,22 @@ class Source:
                              re.sub(r"\r\n|\r", "\n", header), re.M)
         self.eligible = authors == ["FSK"]
         self.has_conditional = any(re.match(r"\s*\x60if(?:def|ndef)\b", m[0]) for m in self.regions if m.lastgroup == "directive")
-        self.units = list(re.finditer(r"^\s*(?:module|package|interface)\s+(\w+)", self.code, re.M))
+        self.units = list(re.finditer(
+            r"^[ \t]*(?:(?:macro)?module|package|interface)[ \t]+(?:(?:automatic|static)[ \t]+)?([A-Za-z_]\w*)\b",
+            self.code,
+            re.M,
+        ))
         self.comments = [m for m in self.regions if m.lastgroup == "comment"]
+        block_comment_rows = set()
+        for comment in self.comments:
+            if comment[0].startswith("/*"):
+                c_start = self.point(comment.start())["line"] - 1
+                c_end = self.point(comment.end())["line"] - 1
+                block_comment_rows.update(range(c_start, c_end + 1))
         self.boxes = []
         for i in range(1, len(self.lines) - 1):
+            if i - 1 in block_comment_rows or i in block_comment_rows or i + 1 in block_comment_rows:
+                continue
             top, title, bottom = (x.rstrip("\r\n") for x in self.lines[i-1:i+2])
             label = re.fullmatch(r"//[ \t]+(.+?)[ \t]*//[ \t]*", title)
             if label and all(re.fullmatch(r"//=+//[ \t]*", x) for x in (top, bottom)):
@@ -129,8 +152,17 @@ class Source:
         return Finding(start, start, reason, "unresolved", None)
 
     def inline_waivers(self):
-        """解析行内或紧邻上一行的 // fmt: ignore[RULE_ID] <reason> 例外标记。"""
+        """解析行内或紧邻上方的 // FSK_WAIVE[RULE]: <理由> / // fmt: ignore[RULE] <理由> 块/组级例外标记。"""
         if self._inline_waivers is None:
+            from .layout import processes
+
+            proc_ranges = {}
+            for opening, end in processes(self):
+                if end is not None:
+                    start_row = self.point(opening.start())["line"] - 1
+                    end_row = self.point(end)["line"] - 1
+                    proc_ranges[start_row] = end_row
+
             waivers = {}
             for comment in self.comments:
                 match = INLINE_WAIVER.match(comment[0])
@@ -141,14 +173,58 @@ class Source:
                     continue
                 row = self.point(comment.start())["line"] - 1
                 is_standalone = not self.text[self.starts[row]:comment.start()].strip()
-                target_row = row + 1 if is_standalone else row
-                if target_row >= len(self.lines):
-                    continue
+                if not is_standalone:
+                    covered = (row,)
+                else:
+                    target_row = row + 1
+                    while target_row < len(self.lines):
+                        ln = self.lines[target_row].strip()
+                        code_ln = self.code_lines[target_row].strip()
+                        if not ln or ln.startswith(("//====", "//----", "`")):
+                            target_row = len(self.lines)
+                            break
+                        if code_ln and not re.fullmatch(r"(?:\(\*.*?\*\)[ \t]*)+", code_ln):
+                            break
+                        target_row += 1
+                    if target_row >= len(self.lines):
+                        continue
+                    if re.match(r"(?:(?:macro)?module|package|interface)\b", self.code_lines[target_row].lstrip()):
+                        continue
+                    if target_row in proc_ranges:
+                        end_row = proc_ranges[target_row]
+                    else:
+                        stripped = self.code_lines[target_row].lstrip()
+                        end_row = None
+                        for kw, end_kw in (("generate", "endgenerate"), ("function", "endfunction"), ("task", "endtask")):
+                            if re.match(rf"{kw}\b", stripped):
+                                end_row = target_row
+                                for r in range(target_row + 1, len(self.code_lines)):
+                                    if re.match(rf"\s*{end_kw}\b", self.code_lines[r]):
+                                        end_row = r
+                                        break
+                                break
+                        if end_row is None:
+                            end_row = target_row
+                            while end_row + 1 < len(self.lines):
+                                nxt_raw = self.lines[end_row + 1].strip()
+                                nxt_code = self.code_lines[end_row + 1].strip()
+                                if not nxt_raw or nxt_raw.startswith(("//====", "//----", "`")):
+                                    break
+                                if re.match(
+                                    r"(?:always(?:_ff|_comb|_latch)?|generate|function|task|"
+                                    r"end(?:module|package|interface|generate|function|task))\b",
+                                    nxt_code,
+                                ):
+                                    break
+                                end_row += 1
+                    covered = range(row + 1, end_row + 1)
+
                 for raw_id in match[1].split(","):
                     token = raw_id.strip()
                     if re.fullmatch(r"[A-Za-z]\d+[a-z]?", token):
                         rid = token[:1].upper() + token[1:].lower()
-                        waivers.setdefault((target_row, rid), reason)
+                        for cov_row in covered:
+                            waivers.setdefault((cov_row, rid), reason)
             self._inline_waivers = waivers
         return self._inline_waivers
 
@@ -190,12 +266,16 @@ def inspect(source, rule):
         except Exception as error:
             findings = [source.uncertain(f"检查器异常：{type(error).__name__}：{error}")]
     waived = 0
-    if findings:
+    waivable_rule = (
+        (rule.RULE_ID in WAIVABLE_RULES)
+        or (rule.RULE_ID not in CORE_RULES and getattr(rule, "CATEGORY", "") not in {"layout", "placement"})
+    )
+    if findings and waivable_rule:
         waivers = source.inline_waivers()
         if waivers:
             kept = []
             for item in findings:
-                if (source.point(item.start)["line"] - 1, rule.RULE_ID) in waivers:
+                if item.status == "warning" and (source.point(item.start)["line"] - 1, rule.RULE_ID) in waivers:
                     waived += 1
                 else:
                     kept.append(item)
@@ -332,7 +412,7 @@ def protocol_port_prefixes(root=None):
     它们不是协议接口前缀，而是普通的域/功能词根，把它们豁免掉会让
     eth_rgmii_io_xilinx7 的 14 个普通并行端口完全绕过方向前缀检查。
     """
-    default = ("s_axi_", "m_axi_", "s_axis_", "m_axis_")
+    default = ("s_axi_", "m_axi_", "s_axil_", "m_axil_", "s_axis_", "m_axis_")
     inventory = (root if root is not None else PROJECT_ROOT) / "format_tidy/design_modules.json"
     if not inventory.is_file():
         return default
@@ -397,9 +477,9 @@ def run(argv=None, single=None):
     parser.add_argument("paths", nargs="*", type=Path, help="源码文件或目录")
     parser.add_argument("--root", type=Path, help="报告相对路径的基准，也是默认扫描位置")
     parser.add_argument("--rule", action="append", help="只运行所选规则，可重复指定")
-    parser.add_argument("--profile", choices=("core", "full"), help="选择核心格式/结构检查或完整检查")
+    parser.add_argument("--profile", choices=("core", "habits", "full"), help="选择排版结构检查(core)、编写习惯与防错检查(habits)或完整检查(full)")
     parser.add_argument("--json", action="store_true", help="向标准输出写 JSON，仅显式指定 --output 时保存报告")
-    parser.add_argument("--output", type=Path, help="指定报告文件，库内默认使用 logs，跨工程使用扫描根下的 .format-tidy")
+    parser.add_argument("--output", type=Path, help="指定报告文件，库内默认使用 logs，跨工程使用扫描根下的 build/tmp/format_tidy")
     parser.add_argument("--waivers", type=Path, help="已确认的局部例外 JSON 文件")
     parser.add_argument("--cache", action="store_true", help="使用 logs 中的内容校验快照")
     parser.add_argument("--changed", action="store_true", help="只检查 Git 工作区中新增或修改的库内 RTL 文件")
@@ -419,7 +499,7 @@ def run(argv=None, single=None):
     elif args.rule:
         ids = list(dict.fromkeys(x[:1].upper() + x[1:].lower() for x in args.rule))
     else:
-        ids = list(CORE_RULES if profile == "core" else rules)
+        ids = list(CORE_RULES if profile == "core" else HABITS_RULES if profile == "habits" else rules)
     active_ids = frozenset(ids)
     unknown = set(ids) - rules.keys()
     if unknown:
@@ -440,7 +520,7 @@ def run(argv=None, single=None):
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.error(str(error))
     local_library = project == PROJECT_ROOT and (project / "format_tidy/design_modules.json").is_file()
-    log_dir = HOME / "logs" if local_library else root / ".format-tidy"
+    log_dir = HOME / "logs" if local_library else root / "build/tmp/format_tidy"
     snapshot = log_dir / ".snapshot.json.gz"
     fixed_ports = input_ports = parameterized_ports = None
     dependency_paths = ()

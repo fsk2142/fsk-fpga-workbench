@@ -44,17 +44,23 @@ class ScaffoldTest(unittest.TestCase):
             ".fpga-workbench.json",
             "rtl/unit_demo.sv",
             "spec/spec.md",
+            "spec/pitfalls.md",
             "spec/lint.md",
-            "spec/debug.md",
             "synth/unit_demo.xdc",
             "synth/run_synth.tcl",
+            "synth/run_synth.ps1",
             "synth/synth.md",
+            "synth/reports/.gitkeep",
             "verif/tb_unit_demo.sv",
             "verif/tb_unit_demo_cov.sv",
             "verif/unit_demo_tb_common.svh",
             "verif/run.do",
             "verif/run_all.ps1",
             "verif/verif.md",
+            "verif/cases/.gitkeep",
+            "verif/models/.gitkeep",
+            "verif/scripts/.gitkeep",
+            "verif/vectors/.gitkeep",
         }
         self.assertEqual(
             {p.relative_to(module).as_posix() for p in module.rglob("*") if p.is_file()},
@@ -62,17 +68,25 @@ class ScaffoldTest(unittest.TestCase):
         )
         metadata = json.loads((module / ".fpga-workbench.json").read_text(encoding="utf-8"))
         self.assertEqual(metadata, {
-            "kind": "module", "spec": "spec/spec.md", "clocks": {"i_clk": "8"},
+            "kind": "module",
+            "top": "unit_demo",
+            "spec": "spec/spec.md",
+            "clocks": {"i_clk": "8"},
+            "part": "xc7a100tfgg484-2",
+            "deps": [],
         })
         for bench in ("tb_unit_demo.sv", "tb_unit_demo_cov.sv"):
             self.assertIn('`include "unit_demo_tb_common.svh"',
                           (module / "verif" / bench).read_text(encoding="utf-8"))
         spec = (module / metadata["spec"]).read_text(encoding="utf-8")
+        self.assertIn("## 2. 功能框架与子模块", spec)
+        self.assertIn("flowchart LR", spec)
+        self.assertIn("## 8. 修订历史", spec)
         self.assertIn("R65", spec)
         self.assertIn("DATA_W", spec)
         lint = (module / "spec/lint.md").read_text(encoding="utf-8")
-        self.assertIn("## 2. 仿真与功能覆盖", lint)
-        self.assertIn("## 3. 综合", lint)
+        self.assertIn("质量快照", lint)
+        self.assertIn("rtl_sha256:", lint)
         for doc in ("spec/lint.md", "synth/synth.md", "verif/verif.md"):
             self.assertIn("未运行", (module / doc).read_text(encoding="utf-8"))
 
@@ -85,6 +99,8 @@ class ScaffoldTest(unittest.TestCase):
         constraints = (module / "synth/unit_dual.xdc").read_text(encoding="utf-8")
         self.assertIn("create_clock -name i_clk -period 8", constraints)
         self.assertIn("create_clock -name i_aux_clk -period 12.5", constraints)
+        # 保守策略：多时钟模块默认不生成 set_clock_groups（避免把同源分频误设为异步），
+        # 由工程师按真实时钟关系在 synth/<mod>.xdc 中手动补充（见 rules/workspace-hygiene.md）。
         self.assertNotIn("set_clock_groups", constraints)
         self.assertTrue((module / "synth/report_cdc.tcl").is_file())
         spec = module / "spec/spec.md"

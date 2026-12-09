@@ -43,6 +43,422 @@ class TemplateRulesTests(unittest.TestCase):
                 if re.match(r'\s*input\b', line):
                     self.assertRegex(line, r'^\s*input\s+(?:wire|tri|var)\b', str(path))
 
+    def test_templates_have_required_interface_box_above_module(self):
+        import json
+        import subprocess
+        import sys
+        cli = ROOT / 'scripts/fsk_wb.py'
+        for path in RTL_TEMPLATES:
+            lines = path.read_text(encoding='utf-8').splitlines()
+            net_idx = lines.index('`default_nettype none')
+            self.assertEqual(lines[net_idx + 1], '', str(path))
+            self.assertIn('//    Interface', lines[net_idx + 3], str(path))
+            self.assertRegex(lines[net_idx + 5], r'^module\s+', str(path))
+            res = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', str(ROOT), str(path)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_interface_box_rules_n1_n3_r03_r22(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        cli = ROOT / 'scripts/fsk_wb.py'
+        base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
+        iface = (
+            '//==================================================================================//\n'
+            '//    Interface                                                                     //\n'
+            '//==================================================================================//\n'
+        )
+        with TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            def run_rules(fname, text, rules):
+                p = tdir / fname
+                p.write_text(text, encoding='utf-8', newline='\n')
+                res = subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--json', '--root', tmp,
+                     *[arg for r in rules for arg in ('--rule', r)], str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                )
+                rep = json.loads(res.stdout)
+                return {r['rule_id']: r['findings'] for r in rep['files'][0]['rules'] if r['findings']}
+
+            # Missing Interface -> N1
+            f1 = run_rules('rtl_register_template.sv', base.replace(iface, ''), ['N1'])
+            self.assertIn('N1', f1)
+            # Zero blank lines before Interface -> R03
+            f2 = run_rules('rtl_register_template.sv', base.replace('`default_nettype none\n\n//====', '`default_nettype none\n//===='), ['R03'])
+            self.assertIn('R03', f2)
+            # Blank line between Interface and module -> R22
+            f3 = run_rules('rtl_register_template.sv', base.replace('module rtl_register_template', '\nmodule rtl_register_template'), ['R22'])
+            self.assertIn('R22', f3)
+            # Interface placed below module -> N3
+            f4 = run_rules('rtl_register_template.sv', base.replace(iface, '').replace('    );\n', '    );\n\n' + iface), ['N3'])
+            self.assertIn('N3', f4)
+
+    def test_habits_profile_passes_templates_and_catches_v9_r16(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        cli = ROOT / 'scripts/fsk_wb.py'
+        for path in RTL_TEMPLATES:
+            res = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', str(ROOT), str(path)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+        base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
+        bad = base.replace(
+            'data_d <= i_data;',
+            'data_d = i_data;\n        other_r <= i_en;',
+        )
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'rtl_register_template.sv'
+            p.write_text(bad, encoding='utf-8', newline='\n')
+            res = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertNotEqual(res.returncode, 0)
+            rep = json.loads(res.stdout)
+            hit = {r['rule_id'] for r in rep['files'][0]['rules'] if r['findings']}
+            self.assertTrue({'V9', 'R16'}.issubset(hit), hit)
+
+    def test_block_and_group_waivers_plus_p1_v22_habits(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        cli = ROOT / 'scripts/fsk_wb.py'
+        base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
+        # 1) Block waiver on always_ff + group waiver on 2-line declaration init
+        waived_sv = (
+            base.replace(
+                '                logic   [DATA_W-1:0]                                data_d;',
+                '// FSK_WAIVE[V20]: 上电复位扇出初值\n'
+                '                logic                                               rst_a_r = 1\'b1;\n'
+                '                logic                                               rst_b_r = 1\'b1;\n\n'
+                '                logic   [DATA_W-1:0]                                data_d;',
+            )
+            .replace(
+                '        data_d <= \'0;',
+                '        rst_a_r <= 1\'b0;\n        rst_b_r <= 1\'b0;\n        data_d <= \'0;',
+            )
+            .replace(
+                'always_ff @( posedge i_clk ) begin',
+                '// FSK_WAIVE[V9]: 复位扇出寄存器同拍更新\nalways_ff @( posedge i_clk ) begin',
+            )
+        )
+        # 2) Multi-bit shift register _r allowed by V22; AXI/AXIL ports allowed by P1; var custom_t without i_ flagged
+        ports_sv = (
+            base.replace(
+                '    input       wire    [DATA_W-1:0]                                i_data,',
+                '    input       wire    [DATA_W-1:0]                                i_data,\n'
+                '    input       wire    [3:0]                                       s_axil_awaddr,\n'
+                '    input       var     logic                                       bad_custom,',
+            )
+            .replace(
+                '                logic   [DATA_W-1:0]                                data_d;',
+                '                logic   [DATA_W-1:0]                                data_d;\n'
+                '                logic   [2:0]                                       en_r;',
+            )
+            .replace(
+                '        data_d <= \'0;',
+                '        data_d <= \'0;',
+            )
+            .replace(
+                'endmodule',
+                '//---- 移位打拍 ----\n'
+                '// 多拍控制打拍合并为多位宽移位寄存器。\n'
+                'always_ff @( posedge i_clk ) begin\n'
+                '    en_r <= {en_r[1:0], i_en};\n'
+                'end\n'
+                'endmodule',
+            )
+        )
+        with TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / 'rtl_register_template.sv'
+            p1.write_text(waived_sv, encoding='utf-8', newline='\n')
+            res1 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p1)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            # V9 warning is waived; V20 review is NOT swallowed into pass
+            self.assertEqual(res1.returncode, 2, res1.stdout + res1.stderr)
+            rep1 = {r['rule_id']: r for r in json.loads(res1.stdout)['files'][0]['rules']}
+            self.assertEqual(rep1['V9'].get('waived'), 1)
+            self.assertIsNone(rep1['V20'].get('waived'))
+            self.assertEqual(rep1['V20']['status'], 'review')
+
+            # Empty reason should NOT waive V9
+            p1.write_text(waived_sv.replace('复位扇出寄存器同拍更新', ''), encoding='utf-8', newline='\n')
+            res_empty = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V9', '--json', '--root', tmp, str(p1)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertNotEqual(res_empty.returncode, 0)
+
+            p2 = Path(tmp) / 'rtl_register_template.sv'
+            p2.write_text(ports_sv, encoding='utf-8', newline='\n')
+            res2 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p2)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            rep2 = {r['rule_id']: r['findings'] for r in json.loads(res2.stdout)['files'][0]['rules']}
+            self.assertEqual(rep2['V22'], [])
+            self.assertEqual(len(rep2['P1']), 1)
+            self.assertEqual(rep2['P1'][0]['start']['line'], 36)
+
+    def test_audit_hardening_core_waiver_interface_p1_v22_and_profiles(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_check'))
+        from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
+
+        self.assertEqual(len(CORE_RULES), 40)
+        self.assertEqual(len(HABITS_RULES), 19)
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
+        iface_box = (
+            '//==================================================================================//\n'
+            '//    Interface                                                                     //\n'
+            '//==================================================================================//\n'
+        )
+        with TemporaryDirectory() as tmp:
+            # 1) Waiver above module cannot waive body layout rule R05
+            waive_mod = base.replace('module rtl_register_template', '// FSK_WAIVE[R05]: bad waiver\nmodule rtl_register_template')
+            waive_mod = waive_mod.replace('    input       wire', '  input       wire')
+            p_w = Path(tmp) / 'waive_mod.sv'
+            p_w.write_text(waive_mod, encoding='utf-8', newline='\n')
+            r_w = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', tmp, str(p_w)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']
+            r05 = next(r for r in r_w if r['rule_id'] == 'R05')
+            self.assertTrue(r05['findings'])
+            self.assertIsNone(r05.get('waived'))
+
+            # 2) Interface box placed BEFORE `default_nettype none -> N3 error
+            before_pro = base.replace(iface_box, '').replace('`resetall\n', iface_box + '`resetall\n')
+            p_b = Path(tmp) / 'before_pro.sv'
+            p_b.write_text(before_pro, encoding='utf-8', newline='\n')
+            r_b = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', tmp, str(p_b)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertTrue(r_b['N3'])
+
+            # 3) Comment between `default_nettype none and Interface box -> R03 error
+            mid_cmt = base.replace('`default_nettype none\n\n', '`default_nettype none\n// stray comment\n')
+            p_c = Path(tmp) / 'mid_cmt.sv'
+            p_c.write_text(mid_cmt, encoding='utf-8', newline='\n')
+            r_c = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', tmp, str(p_c)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertTrue(r_c['R03'])
+
+            # 4) P1 typeless/default ports + V22 multi-bit addr_r flagged
+            p1_v22 = (
+                base.replace(
+                    '    input       wire    [DATA_W-1:0]                                i_data,',
+                    '    input       wire    [DATA_W-1:0]                                i_data,\n'
+                    '    input       wire    [DATA_W-1:0]                                i_addr,\n'
+                    '    input                                                           bad_clk,\n'
+                    '    input               [7:0]                                       bad_bus,\n'
+                    '    input       logic   [7:0]                                       i_cfg = 8\'h00,',
+                )
+                .replace(
+                    '                logic   [DATA_W-1:0]                                data_d;',
+                    '                logic   [DATA_W-1:0]                                data_d;\n'
+                    '                logic   [DATA_W-1:0]                                addr_r;',
+                )
+                .replace(
+                    '        data_d <= \'0;',
+                    '        data_d <= \'0;\n        addr_r <= \'0;',
+                )
+                .replace(
+                    '        data_d <= i_data;',
+                    '        data_d <= i_data;\n        addr_r <= i_addr;',
+                )
+            )
+            p_pv = Path(tmp) / 'p1_v22.sv'
+            p_pv.write_text(p1_v22, encoding='utf-8', newline='\n')
+            r_pv = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p_pv)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(r_pv['P1']), 2)
+            self.assertTrue(any('addr_d' in f['reason'] for f in r_pv['V22']))
+
+            # 5) /* */ block comment box ignored -> N1 flags missing section
+            blk_box = base.replace(
+                '//==================================================================================//\n'
+                '//    Debug core                                                                    //\n'
+                '//==================================================================================//',
+                '/*\n'
+                '//==================================================================================//\n'
+                '//    Debug core                                                                    //\n'
+                '//==================================================================================//\n'
+                '*/',
+            )
+            p_blk = Path(tmp) / 'blk_box.sv'
+            p_blk.write_text(blk_box, encoding='utf-8', newline='\n')
+            from fpga_rtl_format_common import Source
+            src_blk = Source(p_blk.read_bytes(), '.sv', p_blk)
+            self.assertFalse(any(lbl == 'Debug core' for _, lbl in src_blk.boxes))
+
+            # 6) module automatic parses unit name properly
+            auto_sv = base.replace('module rtl_register_template', 'module automatic rtl_register_template')
+            src_auto = Source(auto_sv.encode('utf-8'), '.sv')
+            self.assertEqual(src_auto.units[0][1], 'rtl_register_template')
+
+            # 7) V14 (in WAIVABLE_RULES) can be waived by FSK_WAIVE[V14]
+            v14_sv = base.replace(
+                'endmodule',
+                '// FSK_WAIVE[V14]: 保留综合期仿真检查\n'
+                'assert property (@(posedge i_clk) 1\'b1);\n'
+                'endmodule',
+            )
+            p_v14 = Path(tmp) / 'v14_waived.sv'
+            p_v14.write_text(v14_sv, encoding='utf-8', newline='\n')
+            res_v14 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p_v14)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            r_v14 = {r['rule_id']: r for r in json.loads(res_v14.stdout)['files'][0]['rules']}
+            self.assertEqual(r_v14['V14']['status'], 'pass')
+            self.assertEqual(r_v14['V14'].get('waived'), 1)
+
+    def test_comment_tag_spec_v6_v10_r33_v17_v26_and_waive(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        cli = ROOT / 'scripts/fsk_wb.py'
+        base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
+        with TemporaryDirectory() as tmp:
+            # 1) New // TAG: style passes V10 & V26, primary // WAIVE[V9] works, official tags pass
+            tag_sv = (
+                base.replace(
+                    '                logic   [DATA_W-1:0]                                data_d;',
+                    '// REG: 保留两路同步复位寄存。\n'
+                    '                logic   [DATA_W-1:0]                                rst_a_r;\n'
+                    '                logic   [DATA_W-1:0]                                rst_b_r;\n'
+                    '                logic   [DATA_W-1:0]                                data_d;',
+                )
+                .replace(
+                    '//==================================================================================//\n'
+                    '//    Functions Module                                                              //',
+                    '\n// RST: 同步寄存外部复位，降低下游扇出。\n'
+                    '// WAIVE[V9]: 同源复位扇出寄存\n'
+                    'always_ff @( posedge i_clk ) begin\n'
+                    '    rst_a_r <= \'0;\n'
+                    '    rst_b_r <= \'0;\n'
+                    'end\n\n'
+                    '//==================================================================================//\n'
+                    '//    Functions Module                                                              //',
+                )
+            )
+            p_ok = Path(tmp) / 'tag_ok.sv'
+            p_ok.write_text(tag_sv, encoding='utf-8', newline='\n')
+            for prof in ('core', 'habits'):
+                res = subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--profile', prof, '--json', '--root', tmp, str(p_ok)],
+                    capture_output=True, text=True, encoding='utf-8',
+                )
+                self.assertEqual(res.returncode, 0, f'{prof}: {res.stdout}\n{res.stderr}')
+
+            # 2) V6 bans /* */ block comments; V10 flags bare always_ff; R33 flags 0-blank-line adjacent always_ff
+            bad_core = base.replace(
+                'endmodule',
+                '/* block comment forbidden */\n'
+                'always_ff @( posedge i_clk ) begin\n'
+                '    data_d <= i_data;\n'
+                'end\n'
+                '// CTRL: 紧贴上块无空行。\n'
+                'always_ff @( posedge i_clk ) begin\n'
+                '    o_valid <= 1\'b0;\n'
+                'end\n'
+                'endmodule',
+            )
+            p_bc = Path(tmp) / 'bad_core.sv'
+            p_bc.write_text(bad_core, encoding='utf-8', newline='\n')
+            r_bc = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'core', '--json', '--root', tmp, str(p_bc)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertTrue(r_bc['V6'])
+            self.assertTrue(r_bc['V10'])
+            self.assertTrue(r_bc['R33'])
+
+            # 3) V26 catches blocking tags across ALL comments (trailing/block/header), unknown tags, and strict `: ` spacing
+            bad_hab = (
+                '// TODO: 头注释待补\n' + base
+            ).replace(
+                '        data_d <= i_data;',
+                '        data_d <= i_data; // TODO: 行尾待补',
+            ).replace(
+                'endmodule',
+                '/* FIXME: 块注释待修 */\n'
+                '// NEC: 紧急避险临时限幅\n'
+                '// DEBUG: 临时屏蔽\n'
+                '// INFO: 未登记标签\n'
+                '// RST：全角冒号\n'
+                '// DATA:无空格\n'
+                '// DATA:  双空格\n'
+                '// DATA : 冒号前空格\n'
+                '// DATA:\t制表符\n'
+                '// verilator lint_off WIDTH\n'
+                '// PIPE: 合法流水注释\n'
+                '// SAFE: 合法安全门控\n'
+                '// REG: 合法寄存器注释\n'
+                '// IO: 合法端口注释\n'
+                '// INST: 合法例化注释\n'
+                'endmodule',
+            )
+            p_bh = Path(tmp) / 'bad_hab.sv'
+            p_bh.write_text(bad_hab, encoding='utf-8', newline='\n')
+            r_bh = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p_bh)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(r_bh['V26']), 11, r_bh['V26'])
+            self.assertTrue(r_bh['V17'])
+
+            # 4) WO-08: CRLF file with bare TODO / indented FIXME inside /* ... */ block comment
+            crlf_sv = base.replace(
+                '//---- 数据采样 ----',
+                '/*\nTODO\n*/\n/*\n   FIXME\n*/\n//---- 数据采样 ----',
+            ).replace('\n', '\r\n')
+            p_crlf = Path(tmp) / 'crlf_blk.sv'
+            p_crlf.write_bytes(crlf_sv.encode('utf-8'))
+            r_crlf = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V26', '--json', '--root', tmp, str(p_crlf)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(r_crlf['V26']), 2, r_crlf['V26'])
+
+            # 5) V26 catches malformed // WAIVE: and // FSK_WAIVE: missing [RULE_ID]
+            bad_waive_sv = base.replace(
+                '//---- 数据采样 ----',
+                '// WAIVE: missing bracket\n    // FSK_WAIVE: missing bracket\n    //---- 数据采样 ----',
+            )
+            p_bw = Path(tmp) / 'bad_waive.sv'
+            p_bw.write_text(bad_waive_sv, encoding='utf-8', newline='\n')
+            r_bw = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V26', '--json', '--root', tmp, str(p_bw)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(r_bw['V26']), 2, r_bw['V26'])
+
 
 if __name__ == '__main__':
     unittest.main()

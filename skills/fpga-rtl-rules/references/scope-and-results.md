@@ -18,7 +18,7 @@
 | --- | --- |
 | `warning + serious` | 规则适用且已确认违规，没有已确认的保留依据，必须处理 |
 | `warning + general` | 明确例外或维护者确认允许保留，列出对象、理由和依据 |
-| `review / unresolved` | 缺少语法、绑定、参数或其他证据，保持待确认 |
+| `review / unresolved` | 缺少语法、绑定、参数或其他证据，保持待确认。在 `doctor --strict` 中，`core` 的待确认记为 `WARN`（阻断交付），`habits` 的待确认记为 `INFO`（透明展示、不阻断）；`lint.md` 总结论记为 `PARTIAL`，`status` 记为 `pending`，交接时须在交接文档说明待确认项 |
 | `advisory` | 业务命名或结构候选，供人工复核，单独汇总 |
 | `skipped` | 范围或作者条件不满足，不修改且不计通过 |
 | `pass / not_applicable / info` | 分别表示符合、规则不适用及信息性说明。已确认的语法或声明例外可记作 `info` |

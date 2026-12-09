@@ -1,6 +1,6 @@
 {
   "name": "fsk-fpga-workbench",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "description": "面向 FSK FPGA 子系统的 RTL 规则、模块骨架、QuestaSim 验证、Vivado 综合和交接工具。",
   "author": "FSK",
@@ -20,7 +20,7 @@
     "./icon": "./assets/logo.png",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["cordis.patch.yml", "assets/logo.png", "locale", "skills"],
+  "files": ["cordis.patch.yml", "assets/logo.png", "locale", "skills", "rules"],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

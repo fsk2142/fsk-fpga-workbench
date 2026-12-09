@@ -10,7 +10,7 @@
 
 - 是否复位及复位极性来自功能契约。逐个状态和载荷判断复位是否必要；不复位的载荷必须在无效时不可观察，并由控制/启动协议保证。新接口可讨论同步复位的资源优势，不能为优化擅改既有复位接口。[UG949 复位使用](https://docs.amd.com/r/2024.2-English/ug949-vivado-design-methodology/When-and-Where-to-Use-a-Reset)
 - UltraScale/UltraScale+ FDRE 具有 IS_R_INVERTED，不能直接把低有效同步复位判为额外 LUT 或违规。DSP48E2 的内部寄存器具有同步复位及对应的极性配置；需要映射到内部寄存器时按具体端口能力编写，不一概禁止复位。[FDRE](https://docs.amd.com/r/en-US/ug974-vivado-ultrascale-libraries/FDRE)、[DSP48E2](https://docs.amd.com/r/en-US/ug974-vivado-ultrascale-libraries/DSP48E2)
-- 推断 RAM 时区分存储阵列与输出寄存器；对整个阵列逐项复位可能破坏 RAM 推断，输出寄存器的复位支持依具体资源和模板确认。[UG949 RAM 寄存器](https://docs.amd.com/r/2023.2-English/ug949-vivado-design-methodology/Checking-for-Reset-Signals-on-the-Address/Read-Data-Registers)
+- 预期推断 BRAM/分布式 RAM 的存储阵列本体**严禁加全局清零复位**（只复位指针、控制状态与有效位），同步读与地址/输出寄存按目标器件模板书写，并明确同拍读写同址策略；跨时钟域 FIFO 优先复用已验证 FIFO 模块或 `xpm_fifo_async`（原语及仿真桩分别隔离在 `rtl/arch/` 与 `verif/models/`）。[UG949 RAM 寄存器](https://docs.amd.com/r/2023.2-English/ug949-vivado-design-methodology/Checking-for-Reset-Signals-on-the-Address/Read-Data-Registers)
 - SRL 原语没有同步/异步复位引脚，但工具可能在 SRL 外增加逻辑实现复位。不能声称有复位就必然完全退化为触发器；对实际映射、资源与时序的结论需独立证据。[UG949 移位链](https://docs.amd.com/r/en-US/ug949-vivado-design-methodology/Coding-Shift-Registers-and-Delay-Lines)
 
 ## CDC 与时钟

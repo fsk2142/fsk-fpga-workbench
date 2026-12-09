@@ -178,7 +178,19 @@ def stage_skill(source, staged, digest, mode):
         (staged / MANIFEST).write_bytes(manifest_content(digest))
 
 
+def _workbench_version() -> str:
+    pkg = WORKBENCH / "package.json"
+    if pkg.is_file():
+        try:
+            return str(json.loads(pkg.read_text(encoding="utf-8")).get("version") or "unknown")
+        except (OSError, ValueError):
+            pass
+    return "unknown"
+
+
 def publish(stage, changes, destination, mode):
+    import sys
+    ver = _workbench_version()
     for path, source, digest, _current in changes:
         stage_skill(source, stage / path.name, digest, mode)
 
@@ -193,6 +205,8 @@ def publish(stage, changes, destination, mode):
             if skill_state(path, source, digest) != current:
                 raise ValueError(f"Skill changed during installation. Retry: {path}")
             if current is not None:
+                ver_suffix = f" -> v{ver}" if ver != "unknown" else ""
+                print(f"[update] {path.name}{ver_suffix}", file=sys.stderr)
                 backup = stage / (path.name + ".previous")
                 path.rename(backup)
                 moved.append((backup, path))

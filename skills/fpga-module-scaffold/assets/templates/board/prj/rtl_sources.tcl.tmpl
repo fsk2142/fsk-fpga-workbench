@@ -1,0 +1,23 @@
+# ============================================================================ #
+# rtl_sources.tcl - Single Source of Truth (SSOT) RTL manifest for @@BOARD@@
+# ============================================================================ #
+# 严禁向本工程 rtl/ 拷贝上游模块 RTL 镜像；上游源码统一在此通过相对路径引用。
+# ============================================================================ #
+
+set _RTL_MANIFEST_DIR [file dirname [file normalize [info script]]]
+set PRJ_ROOT  [file normalize [file join $_RTL_MANIFEST_DIR ..]]
+set SUB_ROOT  [file normalize [file join $PRJ_ROOT ..]]
+
+# 上游模块 RTL（按依赖顺序由底层/包到顶层列出）
+set LIB_RTL [list]
+set INC_DIRS [list]
+
+# 本板级工程自有 RTL（核与板级顶层包装）
+set PRJ_CORE_RTL [lsort [glob -nocomplain -directory [file join $PRJ_ROOT rtl] -type f *.sv]]
+set PRJ_BOARD_RTL [lsort [glob -nocomplain -directory [file join $PRJ_ROOT rtl board] -type f *.sv]]
+
+foreach _f [concat $LIB_RTL $PRJ_CORE_RTL $PRJ_BOARD_RTL] {
+    if {![file isfile $_f]} {
+        error "\[rtl_sources\] Missing RTL file: $_f"
+    }
+}

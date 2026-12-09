@@ -1,6 +1,9 @@
 # Vivado batch, out-of-context synthesis.
 set synth_dir [file dirname [file normalize [info script]]]
 set module_dir [file dirname $synth_dir]
+set sub_dir [file dirname $module_dir]
+set build_dir [file join $sub_dir build @@MODULE@@ synth]
+set report_dir [file join $synth_dir reports]
 set top @@MODULE@@
 set part {@@PART@@}
 set clock_ports {@@CLOCKS@@}
@@ -16,6 +19,8 @@ if {$part eq ""} {
     puts stderr "Target part required. Pass the actual Vivado part with -tclargs PART."
     exit 2
 }
+file mkdir $build_dir
+file mkdir $report_dir
 if {[catch {
     # Add new HDL in dependency order as the module evolves.
     set sources [list [file join $module_dir rtl "$top.sv"]]
@@ -29,9 +34,9 @@ if {[catch {
             error "Expected one constrained clock named $clock_port"
         }
     }
-    report_utilization -file [file join $synth_dir utilization.rpt]
-    report_timing_summary -file [file join $synth_dir timing_summary.rpt]
-    write_checkpoint -force [file join $synth_dir "$top.dcp"]
+    report_utilization -file [file join $report_dir utilization.rpt]
+    report_timing_summary -file [file join $report_dir timing_summary.rpt]
+    write_checkpoint -force [file join $build_dir "$top.dcp"]
 } message]} {
     puts stderr "OOC synthesis failed: $message"
     exit 1

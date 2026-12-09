@@ -1,0 +1,55 @@
+# 板级联合仿真脚本：仅在 build/@@BOARD@@/verif/ 下新建增量 modelsim.ini，
+# 以 others= 只读引用软件安装目录的 modelsim.ini，禁止复制或修改原件。
+if {[catch {
+    if {![info exists 1]} {
+        error "usage: do run.do <compile|run|coverage>"
+    }
+    set verif [expr {[info exists ::env(FSK_FPGA_VERIF_DIR)] ? [file normalize $::env(FSK_FPGA_VERIF_DIR)] : [file normalize [pwd]]}]
+    set prj_root [file normalize [file join $verif ..]]
+    source [file join $prj_root prj rtl_sources.tcl]
+    # 本模板有意不编译 PRJ_BOARD_RTL（仅编译纯 RTL 核心 LIB_RTL + PRJ_CORE_RTL）；若板级顶层已通过 mark_debug / `ifdef SYNTHESIS 隔离 IP 且需纳入仿真，请手动将 $PRJ_BOARD_RTL 加入下方 sources。
+    set sources [concat $LIB_RTL $PRJ_CORE_RTL]
+
+    if {![info exists ::env(MODEL_TECH)] || $::env(MODEL_TECH) eq ""} {
+        error "MODEL_TECH environment variable is not set"
+    }
+    set sw_ini [file join [file dirname $::env(MODEL_TECH)] modelsim.ini]
+    if {![file isfile $sw_ini]} {
+        error "Missing QuestaSim installation modelsim.ini: $sw_ini"
+    }
+    set work_root [pwd]
+    set ini [file join $work_root modelsim.ini]
+    if {$1 eq "compile" || ![file isfile $ini]} {
+        set fh [open $ini w]
+        puts $fh {[Library]}
+        puts $fh "work = [file join $work_root work]"
+        puts $fh "others = $sw_ini"
+        close $fh
+    }
+
+    if {$1 eq "compile"} {
+        vlib [file join $work_root work]
+        set inc_flags {}
+        foreach d $INC_DIRS { lappend inc_flags "+incdir+$d" }
+        vlog -modelsimini $ini -sv -cover sbcef {*}$inc_flags "+incdir+$verif" "+incdir+[file join $verif cases]" \
+            {*}$sources \
+            {*}[lsort [glob -nocomplain -directory [file join $verif models] *.sv]] \
+            {*}[lsort [glob -nocomplain -directory [file join $verif cases] *.sv]] \
+            {*}[lsort [glob -nocomplain -directory $verif *.sv]]
+        quit -code 0 -f
+    }
+    if {$1 ni {run coverage}} { error "expected compile, run or coverage" }
+    set top tb_@@BOARD@@
+    set opts {}
+    if {$1 eq "coverage"} {
+        append top _cov
+        lappend opts -coverage
+    }
+    vsim -modelsimini $ini -onfinish stop {*}$opts work.$top
+    run -all
+    if {$1 eq "coverage"} { coverage save coverage.ucdb }
+    quit -code 0 -f
+} msg]} {
+    puts stderr "BOARD VERIFICATION ERROR: $msg"
+    quit -code 1 -f
+}

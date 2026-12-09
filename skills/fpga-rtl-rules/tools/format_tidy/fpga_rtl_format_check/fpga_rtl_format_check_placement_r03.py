@@ -63,10 +63,15 @@ def check(source):
                 yield source.line(a[0]+1, "相邻文件首指令之间不留空行。")
     last = rows[-1][0]
     if source.units:
-        entry = source.point(source.units[0].start(1))["line"]-1
-        gap = source.lines[last+1:entry]
-        if all(not row.strip() for row in gap) and len(gap) != 1:
-            yield source.line(entry, "最后一条文件首指令到编译单元应留一个空行。")
+        entry = source.point(source.units[0].start(1))["line"] - 1
+        pre_iface = [row for row, label in source.boxes if last < row < entry and label == "Interface"]
+        target_line = pre_iface[0] - 1 if pre_iface else entry
+        gap = source.lines[last + 1 : target_line]
+        if pre_iface:
+            if len(gap) != 1 or any(row.strip() for row in gap):
+                yield source.line(target_line, "最后一条文件首指令到 Interface 段框之间应且仅应留一个空行。")
+        elif all(not row.strip() for row in gap) and len(gap) != 1:
+            yield source.line(target_line, "最后一条文件首指令到编译单元应留一个空行。")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 
 - 已有文件仅纳入顶部唯一 `Author : FSK` 的自有 RTL；不匹配、缺失及厂商/生成/历史文件记范围外，不改作者扩大范围。新文件采用 FSK 作者字段，其他元数据依项目事实。
 - 一个 always 家族过程只写一个模块级基信号；固定宽度端口的常量复制先提取具名常量。
-- 模块和包强制十节，独立 SystemVerilog 接口使用六节。按规定顺序设置章节，空节写 `// None.`。固定列位、4 空格、128 显示列及中文功能注释均为硬性规定。
+- 模块必须包含 `Interface` 段框（位于 `` `default_nettype none `` 空一行后、`module` 声明正上方）及体内固定十节，包保留十节，独立 SystemVerilog 接口使用六节。按规定顺序设置章节，空节写 `// None.`。固定列位、4 空格、128 显示列及中文功能注释均为硬性规定。
 - 使用实际 HDL 方言；不把 SystemVerilog 语法加进 Verilog-2001。不伪造验证结果，`skipped/review/unresolved` 不算通过。
 
 ## 只读取当前任务需要的文件
@@ -28,11 +28,13 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 | 已确认 AMD 目标，涉及专用资源 | [AMD 资源与原语](references/amd-resources.md)，按实际器件和工具版本核对 |
 | 需要规则自检 | [核心检查和完整检查](references/format-tidy.md)，仅查文件卫生见[轻量检查](references/mechanical-checks.md) |
 | 范围、例外或检查报告有歧义 | [范围与结果约定](references/scope-and-results.md) |
+| 硬性/建议分级与防错红线 | [rtl-guardrails.md](../../rules/rtl-guardrails.md)（完整插件仓有效；工程复制安装模式请直接看 [naming.md](references/rules/naming.md) 与 [rtl-review.md](references/rtl-review.md)） |
 
-新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行只读 `core` 检查。交付前处理已确认的违规，并记录仍待确认的项目。
+新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（40 条排版、骨架与注释结构）与 `habits`（19 条编写习惯、命名、标签词表与防错）两项自动门禁（均已接入 `fsk_wb.py doctor` 与编辑后 hook）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>`（兼容 `FSK_WAIVE[...]`）豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
 
 ```text
 python -B "<skill>/scripts/fsk_wb.py" check --profile core --json --root "<project>" "<edited-rtl-file>"
+python -B "<skill>/scripts/fsk_wb.py" check --profile habits --json --root "<project>" "<edited-rtl-file>"
 ```
 
 路径使用实际技能目录和工程根。仅提供 `python3` 的环境用 `python3` 执行同一命令。

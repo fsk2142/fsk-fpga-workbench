@@ -1,19 +1,26 @@
-# @@MODULE@@ 综合记录
+# @@MODULE@@ — OOC 综合与时序报告
 
-## 1. 复现
+- **结论**：未运行 ｜ **日期**：- ｜ **工具**：Vivado
+- **器件**：@@PART_DOC@@ ｜ **顶层**：`@@MODULE@@` ｜ **时钟约束**：`@@CLOCKS@@`
 
-从模块根目录运行 Vivado OOC 综合。器件见 [规格](../spec/spec.md#6-综合器件)，按实际器件替换命令中的 `PART`。生成时已提供器件的模块可省略 `-tclargs PART`。
+## 1. 复现命令
 
 ```powershell
-vivado -mode batch -source synth/run_synth.tcl -tclargs PART
+pwsh -NoProfile -File synth/run_synth.ps1
 ```
 
-检查点写入 `synth/@@MODULE@@.dcp`。增加 RTL 依赖时按编译顺序补到 `synth/run_synth.tcl` 的显式源清单。
+## 2. 资源与时序汇总
+
+| 类别 | 指标 | 实测值 | 原始报告 |
+| --- | --- | --- | --- |
+| 资源 | LUT / FF / Latch / BRAM / DSP | 未运行 | - |
+| 时序 | WNS / TNS / WHS / THS / WPWS / 逻辑级数 | 未运行 | - |
+| 门禁 | Error / Critical Warning / Warning / Failing Endpoints | 未运行 | - |
+
+## 3. CDC 与告警说明
+
 @@CDC_DOC@@
-## 2. 资源占用
 
-未运行。将本次 `synth/utilization.rpt` 的器件和资源读数登记在此。
+## 4. 阶段限制
 
-## 3. 综合后时序与 CDC
-
-未运行。将本次 `synth/timing_summary.rpt` 的 WNS、WHS、失败端点和约束覆盖情况登记在此。多时钟设计附 CDC 报告及审阅结论。
+- 当前数据为独立 OOC 综合后估算，不含器件管脚约束、外部 I/O 延迟及布局布线结果。

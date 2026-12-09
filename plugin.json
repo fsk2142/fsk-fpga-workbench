@@ -3,7 +3,7 @@
   "name": "fsk-fpga-workbench",
   "displayName": "fsk fpga workbench",
   "logo": "assets/logo.png",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "面向 FSK FPGA 子系统的 RTL 规则、模块骨架、QuestaSim 验证、Vivado 综合和交接工具。",
   "repository": "https://github.com/fsk2142/fsk-fpga-workbench",
   "author": { "name": "FSK" },

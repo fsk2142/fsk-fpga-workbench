@@ -98,14 +98,20 @@ def registration_paths(root, modules, module, marker):
     if marker is not None:
         try:
             data = json.loads(scoped_path(marker, marker.parent).read_text(encoding="utf-8-sig"))
-            if not isinstance(data, dict) or data.get("kind") not in ("module", "project"):
-                raise ValueError("kind 必须为 module 或 project")
+            if not isinstance(data, dict) or data.get("kind") not in ("module", "project", "subsystem", "board_prj"):
+                raise ValueError("kind 必须为 module、project、subsystem 或 board_prj")
             if data["kind"] == "module":
                 module = marker.parent
                 spec = module_document(module, data.get("spec"))
                 if not spec.is_file():
                     raise ValueError(f"spec 指定的 Markdown 文件不可读取：{spec}")
                 files.add(spec)
+            elif data["kind"] == "board_prj":
+                module = marker.parent
+                if data.get("spec"):
+                    spec = module_document(module, data.get("spec"))
+                    if spec.is_file():
+                        files.add(spec)
             elif module == marker.parent and module not in modules:
                 module = None
         except (OSError, ValueError) as error:
@@ -138,13 +144,14 @@ def registration_paths(root, modules, module, marker):
                      if path.suffix.lower() == ".md")
     except FileNotFoundError:
         pass
-    coverage = scoped_path(module / "verif/coverage.md", module)
-    try:
-        coverage.stat()
-    except FileNotFoundError:
-        pass
-    else:
-        files.add(coverage)
+    for verif_rel in ("verif/verif.md", "verif/coverage.md"):
+        coverage = scoped_path(module / verif_rel, module)
+        try:
+            coverage.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            files.add(coverage)
     return sorted(files)
 
 

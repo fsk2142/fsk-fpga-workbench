@@ -1,0 +1,34 @@
+param(
+    [ValidateSet('compile', 'run', 'coverage')]
+    [string] $Step = 'all',
+    [string] $Vsim = 'vsim'
+)
+
+$ErrorActionPreference = 'Stop'
+$simulator = (Get-Command -Name $Vsim -CommandType Application -ErrorAction Stop).Source
+$prjRoot = Split-Path $PSScriptRoot -Parent
+$subRoot = Split-Path $prjRoot -Parent
+$buildDir = Join-Path $subRoot 'build\@@BOARD@@\verif'
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+
+$tbFiles = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'tb_*.sv' -File -ErrorAction SilentlyContinue)
+if ($tbFiles.Count -eq 0) {
+    throw "未找到板级 testbench (verif/tb_*.sv)，无法运行板级仿真。"
+}
+
+$env:FSK_FPGA_VERIF_DIR = $PSScriptRoot
+Push-Location $buildDir
+try {
+    $steps = if ($Step -eq 'all') { @('compile', 'run') } else { @($Step) }
+    foreach ($s in $steps) {
+        $doCmd = "do [file join `$::env(FSK_FPGA_VERIF_DIR) run.do] $s"
+        & $simulator -c -l "${s}.log" -do $doCmd
+        $code = if ($null -eq $LASTEXITCODE) { 1 } else { $LASTEXITCODE }
+        if ($code -ne 0) {
+            exit $code
+        }
+    }
+} finally {
+    Pop-Location
+}
+exit 0

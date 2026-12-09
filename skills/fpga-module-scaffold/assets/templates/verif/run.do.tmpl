@@ -20,14 +20,24 @@ if {![file isfile $test_source]} {
     quit -f -code 2
 }
 
-# Fresh library and mapping per execution.
+# Fresh library and mapping per execution under ../build/@@MODULE@@/verif/.
 if {[info exists ::env(FSK_FPGA_VERIF_BUILD)]} {
     set build_dir [file join $::env(FSK_FPGA_VERIF_BUILD)]
     set report_dir $build_dir
 } else {
-    set build_dir [file join $verif_dir .fpga_verif "[pid]-[format %x [clock seconds]]"]
-    set report_dir $verif_dir
+    set build_dir [file join [file dirname [file dirname $verif_dir]] build @@MODULE@@ verif $top]
+    set report_dir $build_dir
     file mkdir $build_dir
+}
+# 仅在 build/ 下新建增量 modelsim.ini，以 others= 只读引用软件库（严禁复制/修改安装目录 modelsim.ini）
+if {![info exists ::env(MODEL_TECH)] || $::env(MODEL_TECH) eq ""} {
+    puts stderr "MODEL_TECH environment variable is not set"
+    quit -f -code 2
+}
+set sw_ini [file join [file dirname $::env(MODEL_TECH)] modelsim.ini]
+if {![file isfile $sw_ini]} {
+    puts stderr "Missing QuestaSim installation modelsim.ini: $sw_ini"
+    quit -f -code 2
 }
 set ini [file join $build_dir modelsim.ini]
 set library [file join $build_dir work]
@@ -35,11 +45,13 @@ vlib $library
 set ini_channel [open $ini w]
 puts $ini_channel {[Library]}
 puts $ini_channel "work = $library"
-puts $ini_channel "others = [file join [file dirname $::env(MODEL_TECH)] modelsim.ini]"
+puts $ini_channel "others = $sw_ini"
 close $ini_channel
 # Extend the RTL list in dependency order as the module evolves.
 set sources [list [file join [file dirname $verif_dir] rtl @@MODULE@@.sv] $test_source]
-vlog -modelsimini $ini -sv "+incdir+$verif_dir" {*}$sources
+set cases_dir [file join $verif_dir cases]
+set extra_sources [lsort [glob -nocomplain -directory $cases_dir *.sv]]
+vlog -modelsimini $ini -sv -cover sbcef "+incdir+$verif_dir" "+incdir+$cases_dir" {*}$sources {*}$extra_sources
 set sim_options [list -modelsimini $ini -onfinish stop -voptargs=+acc -t 1fs]
 if {$top eq $coverage_top} {
     lappend sim_options -coverage

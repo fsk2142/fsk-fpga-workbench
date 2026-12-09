@@ -1,0 +1,54 @@
+param(
+    [string] $Part,
+    [string] $Vivado
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $Vivado) {
+    if ($env:XILINX_VIVADO -and (Test-Path (Join-Path $env:XILINX_VIVADO 'bin\vivado.bat'))) {
+        $Vivado = Join-Path $env:XILINX_VIVADO 'bin\vivado.bat'
+    } else {
+        $cmd = Get-Command vivado.bat, vivado -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cmd) {
+            $Vivado = $cmd.Source
+        } else {
+            $auto = @(Get-ChildItem 'C:\AMDDesignTools\*\Vivado\bin\vivado.bat', 'C:\Xilinx\Vivado\*\bin\vivado.bat' -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1)
+            if ($auto.Count -gt 0) {
+                $Vivado = $auto[0].FullName
+            } else {
+                throw 'Vivado executable not found. Pass -Vivado or set XILINX_VIVADO.'
+            }
+        }
+    }
+}
+
+$moduleRoot = Split-Path $PSScriptRoot -Parent
+$subRoot = Split-Path $moduleRoot -Parent
+$buildDir = Join-Path $subRoot 'build\@@MODULE@@\synth'
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+attrib -R "$buildDir" /S /D 2>$null
+
+if (-not $Part) {
+    $markerPath = Join-Path $moduleRoot '.fpga-workbench.json'
+    if (Test-Path -LiteralPath $markerPath) {
+        try {
+            $marker = Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+            if ($marker.part) { $Part = [string]$marker.part }
+        } catch {}
+    }
+}
+
+$tcl = Join-Path $PSScriptRoot 'run_synth.tcl'
+$env:XILINX_LOCAL_USER_DATA = 'NO'
+Push-Location $buildDir
+try {
+    $argsList = @('-mode', 'batch', '-notrace', '-log', 'run_synth.log', '-journal', 'run_synth.jou', '-source', $tcl)
+    if ($Part) {
+        $argsList += @('-tclargs', $Part)
+    }
+    & $Vivado @argsList
+    $code = if ($null -eq $LASTEXITCODE) { 1 } else { $LASTEXITCODE }
+    exit $code
+} finally {
+    Pop-Location
+}

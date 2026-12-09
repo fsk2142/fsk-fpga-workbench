@@ -3,7 +3,7 @@
 
 import re
 from fpga_rtl_format_common import run
-from fpga_rtl_format_common.layout import SUBTITLE, directives, standalone_comments
+from fpga_rtl_format_common.layout import SUBTITLE, blocks, directives, nearest_comments, standalone_comments
 
 
 RULE_ID = "R33"
@@ -13,7 +13,8 @@ COVERAGE = "partial"
 
 
 def check(source):
-    """比较相邻且有代码的同级副标题组。"""
+    """比较相邻且有代码的同级副标题组及相邻过程块。"""
+    flagged = set()
     headings = [row for row, text, _ in standalone_comments(source) if SUBTITLE.fullmatch(text)]
     boundaries = sorted({i for row, _ in source.boxes for i in range(row - 1, row + 2)}
                         | {row for row, _, _ in directives(source)})
@@ -32,7 +33,22 @@ def check(source):
         while last > start and not source.lines[last].strip():
             last -= 1
         if last > start and last != middle - 2 and re.search(r";\s*$|\bend\s*$", source.code_lines[last]):
+            flagged.add(middle)
             yield source.line(middle, "相邻同级功能组之间应留一个空行。")
+
+    blk_rows = list(blocks(source))
+    for prev_blk, next_blk in zip(blk_rows, blk_rows[1:]):
+        if any(prev_blk < row < next_blk for row in boundaries):
+            continue
+        comments = nearest_comments(source, next_blk)
+        anchor = comments[0] if comments else next_blk
+        if anchor in flagged or anchor <= 0:
+            continue
+        if source.lines[anchor - 1].strip() and re.search(
+            r";\s*$|\bend(?:generate|function|task)?\s*$", source.code_lines[anchor - 1]
+        ):
+            flagged.add(anchor)
+            yield source.line(anchor, "相邻过程块之间应留一个空行。")
 
 
 if __name__ == "__main__":

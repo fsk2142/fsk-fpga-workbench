@@ -16,7 +16,7 @@
 
 ## R03 文件首间隔
 
-中文模块功能说明紧接八字段文件头的末框线。说明最后一行紧接一条单独的 86 列结束线（//、82 个等号、//），下一行直接写 `resetall`。无模块说明时，八字段文件头末框线下一行直接写 `resetall`。文件首指令连续各占一行，末条与主声明之间在没有其他内容时留一空行。若有独立接口说明或属性，保留并按语法位置处理间隔。宏物理续行按其自身边界处理。
+中文模块功能说明紧接八字段文件头的末框线。说明最后一行紧接一条单独的 86 列结束线（//、82 个等号、//），下一行直接写 `resetall`。无模块说明时，八字段文件头末框线下一行直接写 `resetall`。最后一条文件首指令（`` `default_nettype none ``）之后留一空行：模块紧接 86 列 `Interface` 段框并紧贴 `module` 声明（段框与 `module` 之间不留空行）；包或独立接口直接进入编译单元。多行和宏物理续行按各自边界处理。
 
 ## R04 文件尾指令
 
@@ -44,15 +44,15 @@
 
 ## N1 必需段齐全
 
-模块和包均保留本页列出的十个必需章节及固定顺序。独立 SystemVerilog interface 依次写 Local Parameters、Types、Signals、Modports、Assertions、Other 六节，文件头 Module Name 字段填写接口名。头文件片段按内容组织，缺节与已有代码相邻时先确认归属。
+模块必须包含位于 `module` 声明正上方的 `Interface` 段框以及体内的十个必需章节，固定顺序为 `Interface → Local Parameters → Types → Registers → Combinational Logic → Sequential Logic → Functions Module → Task Module → Module Instantiation → Assertions → Other`。包保留体内十个必需章节（不写 `Interface`）。独立 SystemVerilog interface 依次写 Local Parameters、Types、Signals、Modports、Assertions、Other 六节，文件头 Module Name 字段填写接口名。头文件片段按内容组织，缺节与已有代码相邻时先确认归属。
 
 ## N2 合法段名
 
-三行结构框使用所在编译单元规定的章节名称。模块和包另允许 Interface 与 Debug core。按框线和标题行识别章节。
+三行结构框使用所在编译单元规定的章节名称。模块和包另允许可选的 Debug core。按框线和标题行识别章节。
 
 ## N3 段序
 
-每个独立编译单元按 N1 的顺序重新计序。可选 Interface 位于 Local Parameters 之前，Debug core 位于 Other 之后。移动有代码的章节前检查依赖。
+每个独立编译单元按 N1 的顺序重新计序。模块中的 `Interface` 必须位于 `` `default_nettype none `` 空一行后、`module` 声明正上方（不留空行）；可选 `Debug core` 位于 `Other` 之后。移动有代码的章节前检查依赖。
 
 ## N4 段重复
 
@@ -72,6 +72,6 @@
 
 ## 结构示例
 
-十节顺序：`Local Parameters → Types → Registers → Combinational Logic → Sequential Logic → Functions Module → Task Module → Module Instantiation → Assertions → Other`。
+章节顺序：`Interface`（仅模块必选，置于 `` `default_nettype none `` 空一行后、`module` 正上方）→ `Local Parameters → Types → Registers → Combinational Logic → Sequential Logic → Functions Module → Task Module → Module Instantiation → Assertions → Other`。
 
 正确：真实空节用 `// None.`，框后不插空行；错误：删掉空节、用空 always 凑齐、把 Other 当可选。完整框线与八字段示范见[独立模块模板](../../assets/templates/rtl_register_template.sv)。
