@@ -488,6 +488,70 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertEqual(len(r_sub['V5']), 1, r_sub['V5'])
             self.assertEqual(len(r_sub['V10']), 1, r_sub['V10'])
 
+    def test_r59_ternary_same_level_and_nested_alignment(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_cleanup'))
+        from fpga_rtl_format_cleanup_layout_r59 import fix as fix_r59
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        header = (
+            "// Author : FSK\n"
+            "module m (input logic a, input logic b, input logic c, output logic y0, output logic y1, output logic y2, output logic y3);\n"
+        )
+        # 1) Flat 4-branch ternary aligned -> PASS
+        flat_ok = header + (
+            "assign y0   = (a) ? 1'b1\n"
+            "            : (b) ? 1'b0\n"
+            "            : (c) ? 1'b1\n"
+            "            : 1'b0;\n"
+            "endmodule\n"
+        )
+        # 2) Stair-stepped flat ternary -> FAIL R59 (both ':' stair-steps and '?' drifts)
+        flat_bad = header + (
+            "assign y0   = (a) ? 1'b1\n"
+            "            : (b) ? 1'b0\n"
+            "                : (c) ? 1'b1\n"
+            "                    : 1'b0;\n"
+            "endmodule\n"
+        )
+        # 3) 2-level nested ternary (true branch +4, parenthesized false-branch keeps level) -> PASS
+        nested_ok = header + (
+            "assign y1   = (a) ? (b ? 1'b1 : 1'b0)\n"
+            "            : (c) ? (a ? 1'b1\n"
+            "                : 1'b0)\n"
+            "            : (b ? 1'b0\n"
+            "            : 1'b1);\n"
+            "endmodule\n"
+        )
+        # 4) Continuation '?' + ':' both aligned at base + 4 -> PASS
+        cont_ok = header + (
+            "assign y2   = (a)\n"
+            "                ? 1'b1\n"
+            "                : 1'b0;\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_r59(name, text):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--rule', 'R59', '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return out['files'][0]['rules'][0]['findings']
+
+            self.assertEqual(run_r59('flat_ok.sv', flat_ok), [])
+            bad_hits = run_r59('flat_bad.sv', flat_bad)
+            self.assertTrue(len(bad_hits) >= 2, bad_hits)
+            self.assertEqual(run_r59('nested_ok.sv', nested_ok), [])
+            self.assertEqual(run_r59('cont_ok.sv', cont_ok), [])
+
+            fixed = fix_r59(flat_bad.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_r59('fixed.sv', fixed), [])
+
 
 if __name__ == '__main__':
     unittest.main()

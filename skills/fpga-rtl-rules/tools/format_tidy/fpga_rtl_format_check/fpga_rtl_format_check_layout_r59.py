@@ -38,18 +38,16 @@ ASSIGN = re.compile(
 OPERATORS = re.compile(r"(?:[0-9][0-9_]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ?_]+|::|&&|\|\||[(){}\[\]?:,]")
 
 
-def targets(source, opening_breaks=None, grouped=None, bases=None):
+def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, inline_questions=None):
     """返回 {行号(0 基): 期望前导空格数}，覆盖本规则管辖的全部续行。
 
     键是「续行开头那个记号所在的行」；值为该行应当的前导空格数。
     同一行被算两次且结果不同时不收录 —— 结构过于复杂的不猜。
 
-    `bases`（可选 dict）会收 {行号: 等号所在列}，供调用方判断「基准列 + 4k」这一族。
-
-    `grouped`（可选 dict）会收 {行号: 基准列}，标出**跨行分组括号内**的三目续行。
-    这类行上一级括号把表达式的书写层级抬了一档，实际列只要满足
-    「大于基准列且是 4 的倍数」就该放过 —— 用户 2026-11-26 的口径：
-    括号里的三目「对比第一层级靠后一个缩进」即可，不必和逐级阶梯算式对齐。
+    `bases`（可选 dict）会收 {行号: 等号所在列}。
+    `exact`（可选 dict）会收 {行号: 精确期望列}，用于三目运算符的同级对齐与二级 +4 检查。
+    `inline_questions`（可选 list）会收 `(row, token_start, actual_col, target_col)`，
+    用于检查同级平铺三目链中行内 `?` 是否对齐到同一列。
     """
     directives = [region.start() for region in source.regions
                   if region.lastgroup == "directive"]
@@ -70,7 +68,9 @@ def targets(source, opening_breaks=None, grouped=None, bases=None):
         delimiters = []
         delimiter_rows = []
         ternaries = []
-        candidates = []
+        ternary_leads = []
+        inline_q = []
+        logical_leads = []
         gaps = []
         for token in OPERATORS.finditer(source.code, assignment.start(2), assignment.end(2)):
             symbol = token[0]
@@ -106,13 +106,15 @@ def targets(source, opening_breaks=None, grouped=None, bases=None):
                     level = 0
                     if ternaries:
                         parent_depth, false_branch, parent_level = ternaries[-1]
-                        # 同一语法层的假分支三目组成同级链，真分支或括号内的三目另起一层。
-                        level = parent_level + (0 if false_branch and parent_depth == depth else 1)
+                        # 假分支链（含括号包裹的假分支三目）保持同层，真分支内嵌三目才 +1 层。
+                        level = parent_level + (0 if false_branch else 1)
                     row_here = source.point(token.start())["line"] - 1
-                    candidates.append((row_here, token.start(),
-                                       base_column + len(ternaries) * 4, base_column + level * 4))
-                    # 跨行分组括号内的三目：书写层级已被括号抬高一档，
-                    # 实际列只要 > 基准列且落在 4 的倍数上就算合规。
+                    is_leading = row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip()
+                    if is_leading:
+                        ternary_leads.append((row_here, token.start(), level))
+                    elif depth == 0 and level == 0:
+                        q_col = len(source.code[source.starts[row_here]:token.start()].expandtabs(4))
+                        inline_q.append((row_here, token.start(), q_col))
                     if grouped is not None and depth and delimiter_rows and delimiter_rows[-1] > first_row:
                         grouped[row_here] = base_column
                     ternaries.append((depth, False, level))
@@ -123,28 +125,54 @@ def targets(source, opening_breaks=None, grouped=None, bases=None):
                         level = ternaries[-1][2]
                         ternaries[-1] = (depth, True, level)
                         row_here = source.point(token.start())["line"] - 1
-                        candidates.append((row_here, token.start(),
-                                           base_column + (len(ternaries) - 1) * 4, base_column + level * 4))
+                        if row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip():
+                            ternary_leads.append((row_here, token.start(), level))
                         if (grouped is not None and depth and delimiter_rows
                                 and delimiter_rows[-1] > first_row):
                             grouped[row_here] = base_column
                 elif not ternaries and all(item == "(" for item in delimiters) and symbol in {"&&", "||"}:
-                    expected = base_column + 4 * len(delimiters)
-                    candidates.append((source.point(token.start())["line"] - 1,
-                                       token.start(),
-                                       expected, expected))
+                    row_here = source.point(token.start())["line"] - 1
+                    if row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip():
+                        logical_leads.append((row_here, token.start()))
 
         if opening_breaks is not None:
             opening_breaks.extend(gaps)
-        # 网格下限：基准列向上取整到 4 的倍数。续行只要不小于它、且本身是 4 的倍数
-        # 就合规 —— 「层级越深越靠右、每深一级 +4」由此成立（用户口径 2026-11-26）。
         floor = -(-base_column // 4) * 4
-        for row, token_start, _stepped, _flat in candidates:
-            if row > first_row and not source.text[source.starts[row]:token_start].strip():
-                record(row, floor)
-                # 基准列本身也记下来：check() 还要接受「基准列 + 4k」这一族写法。
+        if ternary_leads:
+            # 确定同级三目基准列 anchor0：
+            # 若首个 0 级 `?` 自成续行（如 `= cond\n ? a : b`），允许它在 base_column / floor / floor+4 并作为锚点；
+            # 否则允许 anchor0 为 base_column 或 floor（优先匹配首个 0 级 `:` 的合法写法，避免不必要的抖动）。
+            first_q_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith("?")), None)
+            if first_q_row is not None:
+                q_actual = len(source.code_lines[first_q_row]) - len(source.code_lines[first_q_row].lstrip(" "))
+                anchor0 = q_actual if q_actual in {base_column, floor, floor + 4} else floor
+            else:
+                first_c_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith(":")), None)
+                c_actual = (len(source.code_lines[first_c_row]) - len(source.code_lines[first_c_row].lstrip(" "))) if first_c_row is not None else None
+                anchor0 = floor if c_actual == floor else base_column
+            for row, _tok_start, level in ternary_leads:
+                expected = anchor0 + level * 4
+                record(row, expected)
+                if exact is not None:
+                    exact[row] = expected
                 if bases is not None:
                     bases[row] = base_column
+        for row, _tok_start in logical_leads:
+            record(row, floor)
+            if bases is not None:
+                bases[row] = base_column
+        if inline_questions is not None and len(inline_q) >= 2:
+            cols = {col for _, _, col in inline_q}
+            if len(cols) > 1:
+                target_q = max(cols)
+                fits = all(
+                    len(source.lines[r].rstrip("\r\n").expandtabs(4)) + (target_q - c) <= 128
+                    for r, _, c in inline_q
+                )
+                if fits:
+                    for r, tok_start, c in inline_q:
+                        if c != target_q:
+                            inline_questions.append((r, tok_start, c, target_q))
 
     for row in clash:
         found.pop(row, None)
@@ -165,7 +193,9 @@ def check(source):
     opening_breaks = []
     grouped = {}
     bases = {}
-    columns = targets(source, opening_breaks, grouped, bases)
+    exact = {}
+    inline_questions = []
+    columns = targets(source, opening_breaks, grouped, bases, exact, inline_questions)
     for opening, operand in opening_breaks:
         yield Finding(opening - 1, operand, "普通表达式的分组左括号后不可直接换行，应在续行逻辑运算符前断行。")
     for row, floor in sorted(columns.items()):
@@ -173,6 +203,14 @@ def check(source):
         if not line.strip():
             continue
         actual = len(line) - len(line.lstrip(" "))
+        if row in exact:
+            if actual == exact[row]:
+                continue
+            yield source.line(
+                row,
+                f"多级三目同级应与基准列齐平、二级嵌套往后缩进 4 空格（期望第 {exact[row] + 1} 列，实际第 {actual + 1} 列）。",
+                status="warning", level="serious")
+            continue
         base = bases.get(row)
         if base is not None and actual >= base and (actual - base) % 4 == 0:
             continue
@@ -183,6 +221,12 @@ def check(source):
             row,
             f"续行应从第 {target + 1} 列起、按四空格逐级缩进（或落在基准列之后的"
             f"四空格网格上），实际为第 {actual + 1} 列。",
+            status="warning", level="serious")
+    for _row, tok_start, actual_col, target_q in inline_questions:
+        yield Finding(
+            tok_start,
+            tok_start + 1,
+            f"同级三目链中的 '?' 应统一对齐到第 {target_q + 1} 列，当前为第 {actual_col + 1} 列。",
             status="warning", level="serious")
 
 

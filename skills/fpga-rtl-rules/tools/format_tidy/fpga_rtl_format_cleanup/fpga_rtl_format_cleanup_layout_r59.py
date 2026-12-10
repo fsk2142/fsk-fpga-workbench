@@ -53,12 +53,22 @@ def fix(raw, ext=".sv"):
             break
     edits = []
     bases = {}
-    for row, expected in targets(source, None, None, bases).items():
-        expected = bases.get(row, expected)
+    exact = {}
+    inline_questions = []
+    for row, expected in targets(source, None, None, bases, exact, inline_questions).items():
+        expected = exact.get(row, bases.get(row, expected))
         code = source.code_lines[row]
         prefix = re.match(r"[ \t]*", source.lines[row])[0]
         if code.startswith(prefix) and code[len(prefix):].strip() and not code[len(prefix)].isspace():
             start = source.starts[row]
             edits.append((start, start + len(prefix), " " * expected))
-    return apply_edits(source, edits)
+    if edits:
+        source = Source(apply_edits(source, edits), ext)
+    inline_questions = []
+    targets(source, None, None, None, None, inline_questions)
+    q_edits = []
+    for _row, tok_start, actual_col, target_q in inline_questions:
+        if target_q > actual_col:
+            q_edits.append((tok_start, tok_start, " " * (target_q - actual_col)))
+    return apply_edits(source, q_edits) if q_edits else source.raw
 
