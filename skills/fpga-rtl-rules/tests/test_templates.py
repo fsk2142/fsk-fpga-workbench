@@ -552,6 +552,97 @@ class TemplateRulesTests(unittest.TestCase):
             fixed = fix_r59(flat_bad.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_r59('fixed.sv', fixed), [])
 
+    def test_r59_top_level_ternary_split_assign_and_procedural(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_cleanup'))
+        from fpga_rtl_format_cleanup_layout_r59 import fix as fix_r59
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        header = (
+            "// Author : FSK\n"
+            "module m (input logic clk, input logic rst_n, input logic a, input logic b, input logic c, "
+            "output logic y0, output logic y1, output logic y2);\n"
+            "typedef enum logic [1:0] {ST_A = 2'd0} state_t;\n"
+            "state_t st;\n"
+        )
+        # 1) Single-line assign ternary -> FAIL R59, fix -> PASS R59 & R63 & R08
+        assign_1line = header + (
+            "assign y0   = a ? 1'b1 : 1'b0;\n"
+            "endmodule\n"
+        )
+        # 2) Single-line always_ff (<=) and always_comb (=) with off-4-grid '=' columns -> FAIL R59, fix -> PASS R59 & R63
+        proc_1line = header + (
+            "always_ff @(posedge clk or negedge rst_n) begin\n"
+            "    if (!rst_n) begin\n"
+            "        y1 <= 1'b0;\n"
+            "    end else begin\n"
+            "        y1 <= a ? 1'b1 : 1'b0;\n"
+            "    end\n"
+            "end\n"
+            "always_comb begin\n"
+            "    y2 = b ? 1'b1 : 1'b0;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        # 3) Trailing ':' multi-line ternary -> FAIL R59, fix -> PASS R59
+        trailing_colon = header + (
+            "assign y0   = (a == 1'b1) ? 1'b1 :\n"
+            "            (b == 1'b1) ? 1'b0 :\n"
+            "            1'b0;\n"
+            "endmodule\n"
+        )
+        # 4) Continuation line ending with inline ': false;' -> FAIL R59, fix -> PASS R59
+        inline_end_colon = header + (
+            "assign y0   = (a) ? 1'b1\n"
+            "            : (b) ? 1'b0 : 1'b1;\n"
+            "endmodule\n"
+        )
+        # 5) Inner parenthesized ternary & single-line case item & multi-assign comma -> PASS R59 (no crash)
+        exempt_ok = header + (
+            "assign y0   = (a)\n"
+            "            ? (b ? 1'b1 : 1'b0)\n"
+            "            : 1'b0;\n"
+            "assign y1 = 1'b0, y2 = 1'b1;\n"
+            "always_comb begin\n"
+            "    case (st)\n"
+            "        ST_A : y2 = a ? 1'b1 : 1'b0;\n"
+            "        default : y2 = 1'b0;\n"
+            "    endcase\n"
+            "end\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_rules(name, text, rules):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                     '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return {r['rule_id']: r['findings'] for r in out['files'][0]['rules']}
+
+            self.assertTrue(run_rules('a1.sv', assign_1line, ['R59'])['R59'])
+            a1_fixed = fix_r59(assign_1line.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('a1_fix.sv', a1_fixed, ['R59', 'R63', 'R08']), {'R59': [], 'R63': [], 'R08': []})
+
+            self.assertEqual(len(run_rules('p1.sv', proc_1line, ['R59'])['R59']), 2)
+            p1_fixed = fix_r59(proc_1line.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('p1_fix.sv', p1_fixed, ['R59', 'R63']), {'R59': [], 'R63': []})
+
+            self.assertEqual(len(run_rules('tc.sv', trailing_colon, ['R59'])['R59']), 3)
+            tc_fixed = fix_r59(trailing_colon.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('tc_fix.sv', tc_fixed, ['R59']), {'R59': []})
+
+            self.assertEqual(len(run_rules('iec.sv', inline_end_colon, ['R59'])['R59']), 1)
+            iec_fixed = fix_r59(inline_end_colon.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('iec_fix.sv', iec_fixed, ['R59']), {'R59': []})
+
+            self.assertEqual(run_rules('ex.sv', exempt_ok, ['R59']), {'R59': []})
+
     def test_r08_assign_4space_tab_stop(self):
         import json
         import subprocess

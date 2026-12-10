@@ -32,13 +32,71 @@ CATEGORY = "layout"
 COVERAGE = "partial"
 
 ASSIGN = re.compile(
-    r"^[ \t]*assign[ \t]+[A-Za-z_]\w*(?:[ \t]*\[[^\r\n\]]+\]|\.\w+)*[ \t]*(=)(?!=)([^;\x60]*);",
+    r"^[ \t]*assign[ \t]+(?:[A-Za-z_]\w*(?:[ \t]*\[[^\r\n\]]+\]|\.\w+)*|\{[^{};\r\n]+\})[ \t]*(=)(?!=)([^;\x60]*);",
     re.M,
 )
+PROC_ASSIGN = re.compile(
+    r"^[ \t]*(?P<lhs>(?:[A-Za-z_]\w*(?:[ \t]*\[[^\r\n\]]+\]|\.\w+)*|\{[^{};\r\n]+\}))[ \t]*(?P<op><=|=(?!=))(?P<rhs>[^;\x60]*);",
+    re.M,
+)
+NON_ASSIGN_KEYWORDS = frozenset({
+    "if", "else", "for", "while", "case", "casex", "casez", "default", "return",
+    "assert", "assume", "cover", "property", "sequence", "localparam", "parameter",
+    "logic", "wire", "reg", "bit", "int", "integer", "byte", "shortint", "longint",
+    "real", "time", "genvar", "typedef", "const", "var", "struct", "enum", "union",
+    "input", "output", "inout", "automatic", "static", "signed", "unsigned",
+    "assign", "function", "task", "begin", "end", "disable", "force", "release",
+})
 OPERATORS = re.compile(r"(?:[0-9][0-9_]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ?_]+|::|&&|\|\||[(){}\[\]?:,]")
 
 
-def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, inline_questions=None):
+def _always_spans(source):
+    """返回所有 always* 过程块的 (body_start, end_pos) 字符区间列表。"""
+    spans = []
+    for opening in re.finditer(r"^[ \t]*(always(?:_ff|_comb|_latch)?)\b[^;\r\n]*?\bbegin\b", source.code, re.M):
+        depth = 1
+        end_pos = None
+        for token in re.finditer(r"\b(?:begin|end|endmodule|always(?:_ff|_comb|_latch)?)\b", source.code[opening.end():]):
+            if token[0] not in {"begin", "end"}:
+                break
+            depth += 1 if token[0] == "begin" else -1
+            if depth == 0:
+                end_pos = opening.end() + token.start()
+                break
+        if end_pos is not None:
+            spans.append((opening.end(), end_pos))
+    return spans
+
+
+def _iter_assignments(source):
+    """统一产出 (is_assign, stmt_start, op_end, rhs_start, rhs_end, stmt_end)。"""
+    for assignment in ASSIGN.finditer(source.code):
+        yield (
+            True,
+            assignment.start(),
+            assignment.end(1),
+            assignment.start(2),
+            assignment.end(2),
+            assignment.end(),
+        )
+    for span_start, span_end in _always_spans(source):
+        for assignment in PROC_ASSIGN.finditer(source.code, span_start, span_end):
+            lhs = assignment.group("lhs").lstrip()
+            if not lhs.startswith("{"):
+                head = re.match(r"[A-Za-z_]\w*", lhs)
+                if head and head[0] in NON_ASSIGN_KEYWORDS:
+                    continue
+            yield (
+                False,
+                assignment.start(),
+                assignment.end("op"),
+                assignment.start("rhs"),
+                assignment.end("rhs"),
+                assignment.end(),
+            )
+
+
+def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, inline_questions=None, inline_colons=None):
     """返回 {行号(0 基): 期望前导空格数}，覆盖本规则管辖的全部续行。
 
     键是「续行开头那个记号所在的行」；值为该行应当的前导空格数。
@@ -48,6 +106,8 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
     `exact`（可选 dict）会收 {行号: 精确期望列}，用于三目运算符的同级对齐与二级 +4 检查。
     `inline_questions`（可选 list）会收 `(row, token_start, actual_col, target_col)`，
     用于检查同级平铺三目链中行内 `?` 是否对齐到同一列。
+    `inline_colons`（可选 list）会收 `(row, token_start, expected_col)`，
+    用于检查未独立起行的顶层三目 `:`。
     """
     directives = [region.start() for region in source.regions
                   if region.lastgroup == "directive"]
@@ -59,37 +119,42 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
             clash.add(row)
         found[row] = expected
 
-    for assignment in ASSIGN.finditer(source.code):
-        directive = bisect_right(directives, assignment.start())
-        if directive < len(directives) and directives[directive] < assignment.end():
+    for is_assign, stmt_start, op_end, rhs_start, rhs_end, stmt_end in _iter_assignments(source):
+        directive = bisect_right(directives, stmt_start)
+        if directive < len(directives) and directives[directive] < stmt_end:
             continue
-        first_row = source.point(assignment.start(1))["line"] - 1
-        base_column = len(source.code[assignment.start():assignment.start(1)].expandtabs(4))
+        eq_pos = op_end - 1
+        first_row = source.point(eq_pos)["line"] - 1
+        base_column = len(source.code[source.starts[first_row]:eq_pos].expandtabs(4))
         delimiters = []
         delimiter_rows = []
         ternaries = []
         ternary_leads = []
         inline_q = []
+        inline_c = []
         logical_leads = []
         gaps = []
-        for token in OPERATORS.finditer(source.code, assignment.start(2), assignment.end(2)):
+        for token in OPERATORS.finditer(source.code, rhs_start, rhs_end):
             symbol = token[0]
             if symbol == "," and not delimiters:
                 # 同语句带多个连续赋值时，每项有各自的等号列。
-                candidates.clear()
+                ternary_leads.clear()
+                inline_q.clear()
+                inline_c.clear()
+                logical_leads.clear()
                 gaps.clear()
                 break
             if symbol in {"(", "[", "{"}:
-                preceding = source.code[assignment.start(2):token.start()].rstrip()[-1:]
+                preceding = source.code[rhs_start:token.start()].rstrip()[-1:]
                 delimiter = "调用" if symbol == "(" and re.fullmatch(r"[\w$.'\])]", preceding) else symbol
                 delimiters.append(delimiter)
                 delimiter_rows.append(source.point(token.start())["line"] - 1)
-                if opening_breaks is not None and symbol == "(" and all(item == "(" for item in delimiters):
+                if is_assign and opening_breaks is not None and symbol == "(" and all(item == "(" for item in delimiters):
                     row = source.point(token.start())["line"] - 1
                     next_row = row + 1
                     if (next_row < len(source.lines)
                         and not source.text[token.end():source.starts[next_row]].strip()
-                        and source.starts[next_row] < assignment.end(2)):
+                        and source.starts[next_row] < rhs_end):
                         operand = re.match(r"[ \t]*([(!~A-Za-z_$0-9])", source.code_lines[next_row])
                         if operand and not source.lines[next_row][:operand.start(1)].strip():
                             gaps.append((token.end(), source.starts[next_row] + operand.start(1)))
@@ -115,8 +180,6 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
                     elif depth == 0 and level == 0:
                         q_col = len(source.code[source.starts[row_here]:token.start()].expandtabs(4))
                         inline_q.append((row_here, token.start(), q_col))
-                    if grouped is not None and depth and delimiter_rows and delimiter_rows[-1] > first_row:
-                        grouped[row_here] = base_column
                     ternaries.append((depth, False, level))
                 elif symbol == ":":
                     while ternaries and ternaries[-1][:2] == (depth, True):
@@ -125,12 +188,12 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
                         level = ternaries[-1][2]
                         ternaries[-1] = (depth, True, level)
                         row_here = source.point(token.start())["line"] - 1
-                        if row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip():
+                        is_leading = row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip()
+                        if is_leading:
                             ternary_leads.append((row_here, token.start(), level))
-                        if (grouped is not None and depth and delimiter_rows
-                                and delimiter_rows[-1] > first_row):
-                            grouped[row_here] = base_column
-                elif not ternaries and all(item == "(" for item in delimiters) and symbol in {"&&", "||"}:
+                        elif depth == 0:
+                            inline_c.append((row_here, token.start(), level))
+                elif is_assign and not ternaries and all(item == "(" for item in delimiters) and symbol in {"&&", "||"}:
                     row_here = source.point(token.start())["line"] - 1
                     if row_here > first_row and not source.text[source.starts[row_here]:token.start()].strip():
                         logical_leads.append((row_here, token.start()))
@@ -138,18 +201,22 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
         if opening_breaks is not None:
             opening_breaks.extend(gaps)
         floor = -(-base_column // 4) * 4
-        if ternary_leads:
-            # 确定同级三目基准列 anchor0：
-            # 若首个 0 级 `?` 自成续行（如 `= cond\n ? a : b`），允许它在 base_column / floor / floor+4 并作为锚点；
-            # 否则允许 anchor0 为 base_column 或 floor（优先匹配首个 0 级 `:` 的合法写法，避免不必要的抖动）。
-            first_q_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith("?")), None)
-            if first_q_row is not None:
-                q_actual = len(source.code_lines[first_q_row]) - len(source.code_lines[first_q_row].lstrip(" "))
-                anchor0 = q_actual if q_actual in {base_column, floor, floor + 4} else floor
-            else:
-                first_c_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith(":")), None)
-                c_actual = (len(source.code_lines[first_c_row]) - len(source.code_lines[first_c_row].lstrip(" "))) if first_c_row is not None else None
+        # 确定同级三目基准列 anchor0：
+        # 若首个 0 级 `?` 自成续行（如 `= cond\n ? a : b`），允许它在 base_column / floor / floor+4 并作为锚点；
+        # 否则若有 0 级独立 `:`，允许 anchor0 为 base_column 或 floor；若尚无独立续行，固定对齐 base_column (`=`)。
+        first_q_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith("?")), None)
+        if first_q_row is not None:
+            q_actual = len(source.code_lines[first_q_row]) - len(source.code_lines[first_q_row].lstrip(" "))
+            anchor0 = q_actual if q_actual in {base_column, floor, floor + 4} else floor
+        else:
+            first_c_row = next((r for r, _, lvl in ternary_leads if lvl == 0 and source.code_lines[r].lstrip().startswith(":")), None)
+            if first_c_row is not None:
+                c_actual = len(source.code_lines[first_c_row]) - len(source.code_lines[first_c_row].lstrip(" "))
                 anchor0 = floor if c_actual == floor else base_column
+            else:
+                anchor0 = base_column
+
+        if ternary_leads:
             for row, _tok_start, level in ternary_leads:
                 expected = anchor0 + level * 4
                 record(row, expected)
@@ -157,6 +224,9 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None, i
                     exact[row] = expected
                 if bases is not None:
                     bases[row] = base_column
+        if inline_colons is not None:
+            for row_here, tok_start, level in inline_c:
+                inline_colons.append((row_here, tok_start, anchor0 + level * 4))
         for row, _tok_start in logical_leads:
             record(row, floor)
             if bases is not None:
@@ -195,7 +265,8 @@ def check(source):
     bases = {}
     exact = {}
     inline_questions = []
-    columns = targets(source, opening_breaks, grouped, bases, exact, inline_questions)
+    inline_colons = []
+    columns = targets(source, opening_breaks, grouped, bases, exact, inline_questions, inline_colons)
     for opening, operand in opening_breaks:
         yield Finding(opening - 1, operand, "普通表达式的分组左括号后不可直接换行，应在续行逻辑运算符前断行。")
     for row, floor in sorted(columns.items()):
@@ -227,6 +298,12 @@ def check(source):
             tok_start,
             tok_start + 1,
             f"同级三目链中的 '?' 应统一对齐到第 {target_q + 1} 列，当前为第 {actual_col + 1} 列。",
+            status="warning", level="serious")
+    for _row, tok_start, expected_col in inline_colons:
+        yield Finding(
+            tok_start,
+            tok_start + 1,
+            f"顶层三目运算符 ':' 应独立起行并与 '=' 对齐（期望第 {expected_col + 1} 列）。",
             status="warning", level="serious")
 
 

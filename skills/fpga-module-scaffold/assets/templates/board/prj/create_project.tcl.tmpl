@@ -34,7 +34,7 @@ foreach src_file $ALL_RTL {
         set fh [open $src_file r]
         set content [read $fh]
         close $fh
-        if {[regexp -line "^\\s*(?:macro)?module\\s+(?:(?:automatic|static)\\s+)?${TOP_NAME}\\b" $content]} {
+        if {[regexp -line "^\\s*(?:macro)?module\\s+(?:(?:automatic|static)\\s+)?${TOP_NAME}\\y" $content]} {
             set has_top 1
             break
         }

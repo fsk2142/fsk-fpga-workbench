@@ -38,6 +38,33 @@ def fold_opening(source, opening, operand):
     return []
 
 
+def _split_inline_colons(source, inline_colons):
+    """将未独立起行的顶层三目 ':' 拆到新行并对齐到期望列。"""
+    edits = []
+    for row, tok_start, expected_col in inline_colons:
+        line_start = source.starts[row]
+        line = source.lines[row]
+        eol = line[len(line.rstrip("\r\n")):] or "\n"
+        line_end_no_eol = line_start + len(line.rstrip("\r\n"))
+
+        ws_before = tok_start
+        while ws_before > line_start and source.text[ws_before - 1] in (" ", "\t"):
+            ws_before -= 1
+
+        if source.text[tok_start + 1:line_end_no_eol].strip() == "":
+            next_row = row + 1
+            if next_row < len(source.lines) and source.code_lines[next_row].strip() != "":
+                next_line = source.lines[next_row]
+                next_start = source.starts[next_row] + (len(next_line) - len(next_line.lstrip(" \t")))
+                edits.append((ws_before, next_start, eol + " " * expected_col + ": "))
+        elif source.code[tok_start + 1:line_end_no_eol].strip() != "":
+            ws_after = tok_start + 1
+            while ws_after < line_end_no_eol and source.text[ws_after] in (" ", "\t"):
+                ws_after += 1
+            edits.append((ws_before, ws_after, eol + " " * expected_col + ": "))
+    return edits
+
+
 def fix(raw, ext=".sv"):
     source = Source(raw, ext)
     if source.encoding_error is not None:
@@ -51,6 +78,14 @@ def fix(raw, ext=".sv"):
                 break
         else:
             break
+
+    inline_colons = []
+    targets(source, inline_colons=inline_colons)
+    if inline_colons:
+        colon_edits = _split_inline_colons(source, inline_colons)
+        if colon_edits:
+            source = Source(apply_edits(source, colon_edits), ext)
+
     edits = []
     bases = {}
     exact = {}
