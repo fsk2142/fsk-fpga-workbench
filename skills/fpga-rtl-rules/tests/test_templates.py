@@ -627,7 +627,14 @@ class TemplateRulesTests(unittest.TestCase):
 
             self.assertTrue(run_rules('a1.sv', assign_1line, ['R59'])['R59'])
             a1_fixed = fix_r59(assign_1line.encode('utf-8'), '.sv').decode('utf-8')
-            self.assertEqual(run_rules('a1_fix.sv', a1_fixed, ['R59', 'R63', 'R08']), {'R59': [], 'R63': [], 'R08': []})
+            self.assertEqual(run_rules('a1_fix.sv', a1_fixed, ['R59', 'R63', 'R08', 'V18']), {'R59': [], 'R63': [], 'R08': [], 'V18': []})
+
+            plain_2line = header + (
+                "assign y0   = a\n"
+                "            && b;\n"
+                "endmodule\n"
+            )
+            self.assertTrue(run_rules('plain_2line.sv', plain_2line, ['V18'])['V18'])
 
             self.assertEqual(len(run_rules('p1.sv', proc_1line, ['R59'])['R59']), 2)
             p1_fixed = fix_r59(proc_1line.encode('utf-8'), '.sv').decode('utf-8')

@@ -16,7 +16,7 @@ EXPRESSION_TOKENS = re.compile(
 
 
 def has_multiway_selection(expression):
-    """区分嵌套的三目选择与同一调用或拼接里的独立三目。"""
+    """区分顶层三目（按 R59 强制分行）、嵌套三目选择与同一调用或拼接里的独立三目。"""
     depth = 0
     choice_depth = None
     for match in EXPRESSION_TOKENS.finditer(expression):
@@ -24,7 +24,7 @@ def has_multiway_selection(expression):
         if token in {"(", "[", "{"}:
             depth += 1
         elif token == "?":
-            if choice_depth is not None:
+            if depth == 0 or choice_depth is not None:
                 return True
             choice_depth = depth
         elif token in {")", "]", "}", ","}:
