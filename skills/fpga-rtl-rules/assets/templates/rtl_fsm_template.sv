@@ -89,8 +89,8 @@ end
 
 // IO: 状态输出译码连接
 // 两个输出分别由当前状态译码，不使用默认安全恢复的硬件保证表述。
-assign o_busy = (state == ST_RUN);
-assign o_done = (state == ST_DONE);
+assign o_busy   = (state == ST_RUN);
+assign o_done   = (state == ST_DONE);
 
 //==================================================================================//
 //    Sequential Logic                                                              //

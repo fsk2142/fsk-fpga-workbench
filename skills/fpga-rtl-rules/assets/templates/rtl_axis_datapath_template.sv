@@ -68,10 +68,10 @@ module rtl_axis_datapath_template # (
 //==================================================================================//
 // IO: AXI-Stream 控制输出连接
 // 下游可接收或当前为空时允许装入，复位期间禁止接收输入。
-assign s_axis_tready = i_rst_n && (!valid_r || m_axis_tready);
-assign m_axis_tvalid = valid_r;
-assign m_axis_tdata  = data_d;
-assign m_axis_tlast  = last_d;
+assign s_axis_tready    = i_rst_n && (!valid_r || m_axis_tready);
+assign m_axis_tvalid    = valid_r;
+assign m_axis_tdata     = data_d;
+assign m_axis_tlast     = last_d;
 
 //==================================================================================//
 //    Sequential Logic                                                              //

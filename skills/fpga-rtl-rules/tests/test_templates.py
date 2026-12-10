@@ -552,6 +552,47 @@ class TemplateRulesTests(unittest.TestCase):
             fixed = fix_r59(flat_bad.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_r59('fixed.sv', fixed), [])
 
+    def test_r08_assign_4space_tab_stop(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        header = "// Author : FSK\nmodule m (input logic a, input logic b, output logic o_cmd_50_pulse_us, output logic o_rx_err_pulse);\n"
+        # 1) max_lhs=24 ("assign o_cmd_50_pulse_us") -> 1 tab stop = col 28 (28 spaces -> 4 spaces after name) -> PASS
+        tab_exact = header + (
+            "assign o_cmd_50_pulse_us    = a;\n"
+            "assign o_rx_err_pulse       = b;\n"
+            "endmodule\n"
+        )
+        # 2) Wider 4-space tab stop (col 36) -> PASS (Option A)
+        tab_wider = header + (
+            "assign o_cmd_50_pulse_us            = a;\n"
+            "assign o_rx_err_pulse               = b;\n"
+            "endmodule\n"
+        )
+        # 3) Off-grid (col 25 -> 1 space after name) -> FAIL R08
+        off_grid = header + (
+            "assign o_cmd_50_pulse_us = a;\n"
+            "assign o_rx_err_pulse    = b;\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_r08(name, text):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--rule', 'R08', '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return out['files'][0]['rules'][0]['findings']
+
+            self.assertEqual(run_r08('tab_exact.sv', tab_exact), [])
+            self.assertEqual(run_r08('tab_wider.sv', tab_wider), [])
+            bad_hits = run_r08('off_grid.sv', off_grid)
+            self.assertEqual(len(bad_hits), 2, bad_hits)
+
 
 if __name__ == '__main__':
     unittest.main()

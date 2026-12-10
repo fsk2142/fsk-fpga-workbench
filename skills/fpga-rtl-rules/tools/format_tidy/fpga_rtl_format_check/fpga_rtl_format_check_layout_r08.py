@@ -15,16 +15,28 @@ COVERAGE = "partial"
 
 
 def assign_columns(source, group):
-    """按组内最常用的可用列统一等号。"""
+    """成组 assign 的等号须对齐到同一 4 空格制表位（>= 最长左侧后 1 个制表位）。"""
     if len(group) < 2:
         return
     columns = Counter(column for _, column, _ in group)
-    minimum = max(minimum for _, _, minimum in group)
-    target = min((column for column in columns if column >= minimum),
-                 key=lambda column: (-columns[column], column), default=minimum)
+    max_lhs = max(lhs_len for _, _, lhs_len in group)
+    min_grid = ((max_lhs // 4) + 1) * 4
+    target = min((column for column in columns if column >= min_grid and column % 4 == 0),
+                 key=lambda column: (-columns[column], column), default=min_grid)
     for position, column, _ in group:
         if column != target:
-            yield Finding(position, position + 1, f"连续赋值组的等号应对齐到第 {target + 1} 列，实际为第 {column + 1} 列。")
+            if column % 4 != 0 or column < min_grid:
+                yield Finding(
+                    position,
+                    position + 1,
+                    f"连续赋值组的等号应落在 4 空格制表位（第 {target + 1} 列，最长左侧后补 1–4 空格），实际为第 {column + 1} 列。",
+                )
+            else:
+                yield Finding(
+                    position,
+                    position + 1,
+                    f"连续赋值组的等号应对齐到第 {target + 1} 列，实际为第 {column + 1} 列。",
+                )
 
 
 def check(source):
@@ -39,7 +51,7 @@ def check(source):
         if source.text[previous_end:start].strip() or indent != previous_indent:
             yield from assign_columns(source, group)
             group.clear()
-        group.append((assignment.start(1), len(before.expandtabs(4)), len(before.rstrip(" \t").expandtabs(4)) + 1))
+        group.append((assignment.start(1), len(before.expandtabs(4)), len(before.rstrip(" \t").expandtabs(4))))
         previous_end = end
         previous_indent = indent
     yield from assign_columns(source, group)
