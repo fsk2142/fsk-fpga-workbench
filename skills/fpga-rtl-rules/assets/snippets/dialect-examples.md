@@ -59,20 +59,20 @@ endinterface : sample_if
 
 ```systemverilog
 module sample_rx (
-//---- 采样接口 ----
+// IO: 采样接口
 // 消费端可读有效成员，并按本地使能回送就绪。
     sample_if.sink                                                  link,
     input       wire                                                i_enable
     );
 
-//---- 就绪响应 ----
+// IO: 就绪响应
 // 消费端使能时允许接收。
-assign link.ready = i_enable;
+assign link.ready   =   i_enable;
 endmodule
 ```
 
 ```systemverilog
-//---- 采样连接 ----
+// INST: 采样连接
 // 把消费端接入采样握手接口。
 sample_if u_sample_if ( );
 sample_rx u_sample_rx (
@@ -89,19 +89,19 @@ sample_rx u_sample_rx (
 module sample_pipe
     import sample_pkg::sample_t;
     # (
-//---- 采样类型 ----
+// CFG: 采样类型
 // 输入输出使用同一数据类型，默认采用包内采样类型。
-                parameter   type                                    T = sample_t
+                parameter   type                                    T   =   sample_t
     ) (
-//---- 采样数据 ----
+// IO: 采样数据
 // 本例将输入采样直接传递到输出。
     input       var T                                               i_sample,
     output      var T                                               o_sample
     );
 
-//---- 采样直通 ----
+// DATA: 采样直通
 // 数据类型由参数绑定。
-assign o_sample = i_sample;
+assign o_sample     =   i_sample;
 endmodule
 ```
 
@@ -110,12 +110,12 @@ endmodule
 类型放 Types，变量放 Registers。单行模式可写 `'{addr: i_addr, len: i_len}`。多行模式的字段名后至少留一个空格，同层冒号对齐。
 
 ```systemverilog
-//---- 显式状态编码 ----
+// FSM: 显式状态编码
 // 两位编码保留一个未使用值。
                 typedef enum    logic   [1:0]   {
-                    ST_IDLE = 2'd0,
-                    ST_RUN  = 2'd1,
-                    ST_DONE = 2'd2
+                    ST_IDLE =   2'd0,
+                    ST_RUN  =   2'd1,
+                    ST_DONE =   2'd2
                 }   state_t;
 
 //---- 帧头布局 ----

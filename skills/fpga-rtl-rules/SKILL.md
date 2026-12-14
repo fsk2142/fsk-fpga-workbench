@@ -9,7 +9,7 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 
 ## 必须遵守
 
-- 若当前宿主（如 DeepSeek Harness `dsh`）未自动按 glob 注入插件根 `rules/*.md`，触发本技能时须先读取 [rtl-style.md](../../rules/rtl-style.md)（排版/命名执行闭环）与 [rtl-hardware-guardrails.md](../../rules/rtl-hardware-guardrails.md)（5 条硬件防错红线与审核要点），再按需查下方主题细则。
+- 若当前宿主（如 DeepSeek Harness `dsh`）未自动按 glob 注入插件根 `rules/*.md`，且同级插件根存在 [rtl-style.md](../../rules/rtl-style.md) 与 [rtl-hardware-guardrails.md](../../rules/rtl-hardware-guardrails.md) 时，触发本技能须先读取这两份红线，再按需查下方主题细则；若处于工程复制安装模式（无插件根 `rules/`），直接按下方路由表读取 `references/rules/naming.md` 与 `references/rtl-review.md`。
 - 已有文件仅纳入顶部唯一 `Author : FSK` 的自有 RTL；不匹配、缺失及厂商/生成/历史文件记范围外，不改作者扩大范围。新文件采用 FSK 作者字段，其他元数据依项目事实。
 - 一个 always 家族过程只写一个模块级基信号；固定宽度端口的常量复制先提取具名常量。
 - 模块必须包含 `Interface` 段框（位于 `` `default_nettype none `` 空一行后、`module` 声明正上方）及体内固定十节，包保留十节，独立 SystemVerilog 接口使用六节。按规定顺序设置章节，空节写 `// None.`。固定列位、4 空格、128 显示列及中文功能注释均为硬性规定。

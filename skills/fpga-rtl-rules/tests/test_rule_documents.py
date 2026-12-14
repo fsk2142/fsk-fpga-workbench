@@ -42,22 +42,36 @@ class RuleDocumentTests(unittest.TestCase):
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
         doc_core, doc_habits, doc_full = set(), set(), set()
+        file_headings = {}
         for p in sorted((ROOT / 'references/rules').glob('*.md')):
             text = p.read_text(encoding='utf-8')
+            headings = set(re.findall(r'^## ([A-Z]\d+[a-z]?) ', text, re.M))
+            file_headings[p.name] = headings
             m_c = re.search(r"^> - \*\*`core`[^\n]*\*\*：([^\n]+)$", text, re.M)
             m_h = re.search(r"^> - \*\*`habits`[^\n]*\*\*：([^\n]+)$", text, re.M)
             m_f = re.search(r"^> - \*\*`full`[^\n]*\*\*：([^\n]+)$", text, re.M)
             self.assertIsNotNone(m_c, f"missing core index in {p.name}")
             self.assertIsNotNone(m_h, f"missing habits index in {p.name}")
             self.assertIsNotNone(m_f, f"missing full index in {p.name}")
-            doc_core.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_c.group(1)))
-            doc_habits.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_h.group(1)))
-            doc_full.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_f.group(1)))
+            fc = set(re.findall(r"`([A-Z]\d+[a-z]?)`", m_c.group(1)))
+            fh = set(re.findall(r"`([A-Z]\d+[a-z]?)`", m_h.group(1)))
+            ff = set(re.findall(r"`([A-Z]\d+[a-z]?)`", m_f.group(1)))
+            self.assertEqual(fc | fh | ff, headings, f"tier index mismatch in {p.name}")
+            doc_core.update(fc)
+            doc_habits.update(fh)
+            doc_full.update(ff)
         self.assertEqual(doc_core, set(CORE_RULES))
         self.assertEqual(doc_habits, set(HABITS_RULES))
         self.assertEqual(doc_core | doc_habits | doc_full, EXPECTED)
         self.assertEqual(doc_core & doc_habits, set())
         self.assertEqual((doc_core | doc_habits) & doc_full, set())
+
+        topics_text = (ROOT / 'references/topics.md').read_text(encoding='utf-8')
+        seen_files = set()
+        for fname, id_str in re.findall(r"^\|\s*\[[^\]]+\]\(rules/([^)]+\.md)\)\s*\|\s*([^|]+)\|$", topics_text, re.M):
+            seen_files.add(fname)
+            self.assertEqual(set(id_str.split()), file_headings[fname], f"topics.md mismatch for {fname}")
+        self.assertEqual(seen_files, set(file_headings.keys()))
 
 
 if __name__ == '__main__':

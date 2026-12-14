@@ -1221,6 +1221,83 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertIn("                    ST_SEND_DATA    =   2'd1\n", r29_fixed)
             self.assertIn("                }   state_t;\n", r29_fixed)
 
+    def test_review_hardening_r06_attr_r08_width_v27_v28(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        with TemporaryDirectory() as tmp:
+            # 1. R06 same-line attribute check + tidy
+            src_r06 = (
+                "// Author : FSK\n"
+                "module m (\n"
+                "    input       logic                                               i_clk\n"
+                ");\n"
+                "//==================================================================================//\n"
+                "//    Registers                                                                     //\n"
+                "//==================================================================================//\n"
+                "// CDC: 两级同步\n"
+                "    (* ASYNC_REG = \"TRUE\" *) logic req_meta;\n"
+                "endmodule\n"
+            )
+            p_r06 = Path(tmp) / 'r06_attr.sv'
+            p_r06.write_text(src_r06, encoding='utf-8', newline='\n')
+            proc = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R06', '--apply', '--root', tmp, str(p_r06)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            out_r06 = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R06', '--json', '--root', tmp, str(p_r06)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)
+            self.assertEqual(out_r06['files'][0]['rules'][0]['findings'], [])
+
+            # 2. R08 fixer must not push <=128-col line past 128 cols (V15)
+            long_lhs = 'o_' + 'a' * 112
+            src_r08 = f"// Author : FSK\nmodule m;\nassign {long_lhs} = x;\nendmodule\n"
+            p_r08 = Path(tmp) / 'r08_w.sv'
+            p_r08.write_text(src_r08, encoding='utf-8', newline='\n')
+            proc_r08 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--dry-run', '--root', tmp, str(p_r08)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_r08.returncode, 0, proc_r08.stdout + proc_r08.stderr)
+            self.assertNotIn('V15', proc_r08.stdout + proc_r08.stderr)
+
+            # 3. V27 comment/multiline attribute + initializer/multi-decl & V28 comma/clog2 guard
+            src_v = (
+                "// Author : FSK\n"
+                "module m # (\n"
+                "                parameter   int                                     N   =   8\n"
+                ") (\n"
+                "    input       logic   [$clog2(N)-1:0]                             i_a,\n"
+                "    input       logic   [(N > 1) ? $clog2(N) : 1 - 1:0]             i_b\n"
+                ");\n"
+                "                localparam  int                                     W   =   ($clog2(N) > 0) ? $clog2(N) : 1;\n"
+                "    (* ASYNC_REG = \"TRUE\",\n"
+                "       KEEP = \"TRUE\" *)\n"
+                "    // CDC: 多行属性与注释间隔\n"
+                "                logic                                               ok_meta;\n"
+                "                logic                                               init_meta = 1'b0;\n"
+                "                logic                                               a_meta, b_sync;\n"
+                "endmodule\n"
+            )
+            p_v = Path(tmp) / 'v27_v28.sv'
+            p_v.write_text(src_v, encoding='utf-8', newline='\n')
+            out_v = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V27', '--rule', 'V28', '--json', '--root', tmp, str(p_v)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            v27_msgs = ' '.join(f['reason'] for f in out_v['V27'])
+            self.assertNotIn('ok_meta', v27_msgs)
+            self.assertIn('init_meta', v27_msgs)
+            self.assertIn('a_meta', v27_msgs)
+            self.assertIn('b_sync', v27_msgs)
+            self.assertEqual(len(out_v['V28']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

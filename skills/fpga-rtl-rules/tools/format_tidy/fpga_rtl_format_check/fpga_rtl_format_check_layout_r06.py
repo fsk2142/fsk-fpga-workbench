@@ -155,10 +155,16 @@ def declaration_targets(source, uncertain=None):
         line = raw.rstrip("\r\n")
         base = source.starts[row]
         if row in attributed_declarations:
-            kind = DECLARATION_TYPE.match(line, attributed_declarations[row])
-            fields = declaration_fields(line, kind)
-            yield row, [(label, left if left is not None else 0, start, end, want)
-                        for label, left, start, end, want in fields]
+            attr_offset = attributed_declarations[row]
+            kind = DECLARATION_TYPE.match(line, attr_offset)
+            if kind:
+                same_line_attr = bool(line[:attr_offset].strip())
+                attr_end = len(line[:attr_offset].rstrip(" \t")) if same_line_attr else None
+                fields = declaration_fields(line, kind, attr_end)
+                if same_line_attr:
+                    fields = on_grid(fields, line)
+                yield row, [(label, left if left is not None else 0, start, end, want)
+                            for label, left, start, end, want in fields]
             continue
         if prefix := PARAMETER.match(line):
             if field := parameter_field(line, prefix):

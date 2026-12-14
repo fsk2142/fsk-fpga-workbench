@@ -15,6 +15,38 @@ PLUS_CONST = re.compile(r"\s*\+\s*[1-9]\d*\b")
 CLAUSE_START = re.compile(r";|\b(?:localparam|parameter|input|output|inout)\b")
 
 
+def _clause_bounds(code, match_start, match_end):
+    """定位当前声明/端口子句边界，按 `;`、声明关键字及顶层 `,` 切分。"""
+    window_start = max(0, match_start - 300)
+    prefix = code[window_start:match_start]
+    starts = [m.start() for m in CLAUSE_START.finditer(prefix)]
+    depth = 0
+    for idx in range(len(prefix) - 1, -1, -1):
+        ch = prefix[idx]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            starts.append(idx + 1)
+            break
+    clause_start = window_start + max(starts) if starts else window_start
+
+    limit = min(len(code), match_end + 300)
+    depth = 0
+    clause_end = limit
+    for idx in range(match_end, limit):
+        ch = code[idx]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth > 0:
+            depth -= 1
+        elif ch == ";" or (ch == "," and depth == 0):
+            clause_end = idx
+            break
+    return clause_start, clause_end
+
+
 def check(source):
     """检查 $clog2(PARAM) 是否存在参数为 1 时退化为 0 宽度的风险。"""
     code = source.code
@@ -22,16 +54,14 @@ def check(source):
         if PLUS_CONST.match(code, match.end()):
             continue
         arg = match.group(1)
-        window_start = max(0, match.start() - 300)
-        prefix = code[window_start:match.start()]
-        starts = [m.start() for m in CLAUSE_START.finditer(prefix)]
-        clause_start = window_start + starts[-1] if starts else window_start
-        semi = code.find(";", match.end())
-        clause_end = min(len(code), semi if semi != -1 else match.end() + 200)
+        clause_start, clause_end = _clause_bounds(code, match.start(), match.end())
         clause = code[clause_start:clause_end]
+        esc = re.escape(arg)
         guard_pat = (
-            rf"\b{re.escape(arg)}\s*(?:<=|<|==|>=|>)\s*[12]\b"
-            rf"|\b[12]\s*(?:>=|>|==|<=|<)\s*{re.escape(arg)}\b"
+            rf"\b{esc}\s*(?:<=|<|==|>=|>)\s*[12]\b"
+            rf"|\b[12]\s*(?:>=|>|==|<=|<)\s*{esc}\b"
+            rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:>\s*0|>=\s*1|!=\s*0|==\s*0|<=\s*0)\b"
+            rf"|\b(?:0\s*(?:<|!=|==|>=)|1\s*<=)\s*\$clog2\s*\(\s*{esc}\s*\)"
         )
         if re.search(guard_pat, clause):
             continue

@@ -19,18 +19,27 @@ def fix(raw, ext=".sv"):
 
     edits = []
     for eq_pos, ws_before_start, lhs_len, eq_col, rhs_ws_end, rhs_col, has_same_line_rhs, target_eq, target_rhs in chain(assign_targets(source), param_targets(source)):
+        edit = None
         if has_same_line_rhs:
             if eq_col != target_eq or rhs_col != target_rhs:
-                edits.append((
+                edit = (
                     ws_before_start,
                     rhs_ws_end,
                     " " * (target_eq - lhs_len) + "=" + " " * (target_rhs - target_eq - 1),
-                ))
+                )
         elif eq_col != target_eq:
-            edits.append((
+            edit = (
                 ws_before_start,
                 eq_pos + 1,
                 " " * (target_eq - lhs_len) + "=",
-            ))
+            )
+        if edit is None:
+            continue
+        row = source.point(eq_pos)["line"] - 1
+        orig_len = len(source.lines[row].rstrip("\r\n").expandtabs(4))
+        old_len = len(source.text[edit[0]:edit[1]].expandtabs(4))
+        if orig_len <= 128 and orig_len + (len(edit[2]) - old_len) > 128:
+            continue
+        edits.append(edit)
 
     return apply_edits(source, edits) if edits else raw
