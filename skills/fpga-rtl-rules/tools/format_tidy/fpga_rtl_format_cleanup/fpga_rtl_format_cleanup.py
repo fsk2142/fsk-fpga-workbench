@@ -18,7 +18,13 @@ from fpga_rtl_format_common import candidates, changed_files, in_check_scope, mo
 from fpga_rtl_format_cleanup_common import Source, inspect, load_fixers, load_rules
 
 # 先统一文件编码和行尾，再处理列和注释。
-ORDER = ("R61", "R02", "V16", "R03", "R06", "R59", "R63", "V5", "V15", "V25")
+ORDER = ("R61", "R02", "V16", "R03", "R06", "R34", "R59", "R63", "V5", "V15", "V25")
+
+CODE_TOKEN = re.compile(
+    r"\\[^\s]+|(?:[0-9][0-9_]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ?_]+|"
+    r"[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|::|\+:|-:|===|!==|<<<|>>>|\|->|\|=>|"
+    r"<=|>=|==|!=|&&|\|\||<<|>>|->|[^\s]"
+)
 
 
 def confirmed(source, rules, level="serious"):
@@ -35,7 +41,7 @@ def syntax_signature(source):
     normalized = Source(text.encode("utf-8"), source.suffix, source.path or source.filename)
     protected = [(region.lastgroup, region[0]) for region in normalized.regions
                  if region.lastgroup != "comment" or region[0].startswith("/*")]
-    code = tuple(normalized.code.split())
+    code = tuple(CODE_TOKEN.findall(normalized.code))
     line_macros = tuple(normalized.point(item.start())["line"]
                         for item in re.finditer(r"\x60__LINE__\b", normalized.text))
     return code, protected, line_macros

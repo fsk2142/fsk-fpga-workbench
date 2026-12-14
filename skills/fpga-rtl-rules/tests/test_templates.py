@@ -733,8 +733,17 @@ class TemplateRulesTests(unittest.TestCase):
 
             self.assertTrue(run_rules('tbl_bad.sv', table_bad, ['R34'])['R34'])
             tbl_fixed = fix_r34(table_bad.encode('utf-8'), '.sv').decode('utf-8')
-            self.assertEqual(run_rules('tbl_fix.sv', tbl_fixed, ['R34', 'R59', 'R63', 'V16']),
-                             {'R34': [], 'R59': [], 'R63': [], 'V16': []})
+            self.assertEqual(run_rules('tbl_fix.sv', tbl_fixed, ['R34', 'R41', 'R59', 'R63', 'V16']),
+                             {'R34': [], 'R41': [], 'R59': [], 'R63': [], 'V16': []})
+
+            p_tidy = Path(tmp) / 'tbl_tidy.sv'
+            p_tidy.write_text(table_bad, encoding='utf-8', newline='\n')
+            tidy_proc = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R34', '--apply', '--root', tmp, str(p_tidy)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(tidy_proc.returncode, 0, tidy_proc.stdout + tidy_proc.stderr)
+            self.assertEqual(run_rules('tbl_tidy.sv', p_tidy.read_text(encoding='utf-8'), ['R34']), {'R34': []})
 
             self.assertTrue(run_rules('fsm_bad.sv', fsm_bad, ['R34'])['R34'])
             fsm_fixed = fix_r34(fsm_bad.encode('utf-8'), '.sv').decode('utf-8')

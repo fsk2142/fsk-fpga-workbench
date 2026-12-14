@@ -3,6 +3,7 @@
 
 import re
 from fpga_rtl_format_common import Finding, run
+from fpga_rtl_format_check_layout_r34 import targets as r34_targets
 
 
 RULE_ID = "R41"
@@ -13,8 +14,15 @@ COVERAGE = "partial"
 
 def check(source):
     """只报告分隔符的确切缺空格或前置空格。"""
+    r34_commas = {
+        source.starts[row] + sep_idx
+        for row, sep_ch, sep_idx, *_ in r34_targets(source)
+        if sep_ch == ","
+    }
     for comma in re.finditer(",", source.code):
         pos = comma.start()
+        if pos in r34_commas:
+            continue
         row = source.point(pos)["line"] - 1
         before = source.text[source.starts[row]:pos]
         after = source.text[pos+1:source.starts[row]+len(source.lines[row])]
