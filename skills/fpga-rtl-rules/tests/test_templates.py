@@ -650,6 +650,98 @@ class TemplateRulesTests(unittest.TestCase):
 
             self.assertEqual(run_rules('ex.sv', exempt_ok, ['R59']), {'R59': []})
 
+    def test_r34_case_colon_comma_and_body_tab_stop(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_cleanup'))
+        from fpga_rtl_format_cleanup_layout_r34 import fix as fix_r34
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        header = (
+            "// Author : FSK\n"
+            "module m (input logic clk, input logic rst_n, input logic [7:0] addr, "
+            "input logic a, input logic b, output logic rd_hit, output logic y);\n"
+            "typedef enum logic [1:0] {ST_IDLE = 2'd0, ST_RUN = 2'd1} state_t;\n"
+            "state_t state, nxt_state;\n"
+            "localparam logic [7:0] REG_CTRL = 8'h00;\n"
+            "localparam logic [7:0] REG_STAT_TRIG_CNT = 8'h54;\n"
+        )
+        # 1) Multi-label comma + ':' table -> FAIL before fix, PASS after fix_r34
+        table_bad = header + (
+            "always_comb begin\n"
+            "    rd_hit = 1'b0;\n"
+            "    unique case (addr)\n"
+            "        REG_CTRL,\n"
+            "        REG_STAT_TRIG_CNT: rd_hit = 1'b1;\n"
+            "        default : rd_hit = 1'b0;\n"
+            "    endcase\n"
+            "end\n"
+            "endmodule\n"
+        )
+        # 2) FSM case with ': begin ... end' and nested if/else -> FAIL before fix, PASS R34/F1 after fix_r34
+        fsm_bad = header + (
+            "always_comb begin\n"
+            "    nxt_state = state;\n"
+            "    case (state)\n"
+            "        ST_IDLE : begin\n"
+            "            if (a) begin\n"
+            "                nxt_state = ST_RUN;\n"
+            "            end else begin\n"
+            "                nxt_state = ST_IDLE;\n"
+            "            end\n"
+            "        end\n"
+            "        ST_RUN : begin\n"
+            "            nxt_state = ST_IDLE;\n"
+            "        end\n"
+            "        default : begin\n"
+            "            nxt_state = ST_IDLE;\n"
+            "        end\n"
+            "    endcase\n"
+            "end\n"
+            "endmodule\n"
+        )
+        # 3) Multi-line header, EOL colon, multi-line single stmt, empty stmt, wider uniform 4-space tab stop -> PASS
+        edge_cases = header + (
+            "always_comb begin\n"
+            "    y = 1'b0;\n"
+            "    case ({\n"
+            "        a,\n"
+            "        b\n"
+            "    })\n"
+            "        2'b01       :\n"
+            "            y = a\n"
+            "              && b;\n"
+            "        2'b10       :   y = a\n"
+            "                          && b;\n"
+            "        default     :   ;\n"
+            "    endcase\n"
+            "end\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_rules(name, text, rules):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                     '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return {r['rule_id']: r['findings'] for r in out['files'][0]['rules']}
+
+            self.assertTrue(run_rules('tbl_bad.sv', table_bad, ['R34'])['R34'])
+            tbl_fixed = fix_r34(table_bad.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('tbl_fix.sv', tbl_fixed, ['R34', 'R59', 'R63', 'V16']),
+                             {'R34': [], 'R59': [], 'R63': [], 'V16': []})
+
+            self.assertTrue(run_rules('fsm_bad.sv', fsm_bad, ['R34'])['R34'])
+            fsm_fixed = fix_r34(fsm_bad.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertEqual(run_rules('fsm_fix.sv', fsm_fixed, ['R34', 'F1']), {'R34': [], 'F1': []})
+
+            self.assertEqual(run_rules('edge_ok.sv', edge_cases, ['R34']), {'R34': []})
+
     def test_r08_assign_4space_tab_stop(self):
         import json
         import subprocess

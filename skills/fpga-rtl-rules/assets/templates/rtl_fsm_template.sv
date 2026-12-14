@@ -68,20 +68,20 @@ module rtl_fsm_template (
 always_comb begin
     nxt_state = state;
     case (state)
-        ST_IDLE : begin
+        ST_IDLE :   begin
             if (i_start) begin
                 nxt_state = ST_RUN;
             end
         end
-        ST_RUN : begin
+        ST_RUN  :   begin
             if (i_complete) begin
                 nxt_state = ST_DONE;
             end
         end
-        ST_DONE : begin
+        ST_DONE :   begin
             nxt_state = ST_IDLE;
         end
-        default : begin
+        default :   begin
             nxt_state = ST_IDLE;
         end
     endcase

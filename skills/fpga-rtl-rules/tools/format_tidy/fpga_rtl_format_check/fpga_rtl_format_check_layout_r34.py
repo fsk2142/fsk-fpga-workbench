@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""用途：检查 R34 case 项标签与分隔冒号，输出可定位的源码诊断。"""
+"""用途：检查 R34 case 项标签、分隔符与同行语句的四空格制表位对齐。"""
 
 import re
+from collections import Counter
+
 from fpga_rtl_format_common import Finding, run
+from fpga_rtl_format_common.layout import read_list
 
 
 RULE_ID = "R34"
@@ -10,12 +13,208 @@ TITLE = "case 项标签与分隔冒号"
 CATEGORY = "layout"
 COVERAGE = "partial"
 
+BASED_LITERAL = re.compile(r"(?:[0-9][0-9_]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ?_]+")
+BLOCK_KW = re.compile(r"\b(?:begin|end)\b")
+CASE_TOKEN = re.compile(r"\b(?:case[xz]?\s*\(|endcase\b)")
+
+
+def _case_ranges(code):
+    """返回所有 case/casex/casez ... endcase 的 (opening, body_start, body_end)。"""
+    stack = []
+    for item in CASE_TOKEN.finditer(code):
+        if item[0] == "endcase":
+            if stack:
+                opening, body_start = stack.pop()
+                yield opening, body_start, item.start()
+        else:
+            close, _ = read_list(code, item.end() - 1)
+            if close is not None:
+                stack.append((item.start(), close + 1))
+
+
+def _strip_literals_spans(text):
+    """返回字面量区间集合用于跳过。"""
+    return [(m.start(), m.end()) for m in BASED_LITERAL.finditer(text)]
+
+
+def _in_spans(idx, spans):
+    for a, b in spans:
+        if a <= idx < b:
+            return True
+    return False
+
+
+def _find_top_level_colon(code_line):
+    """返回行内顶层（括号深度 0）case 分隔冒号索引，跳过 ::、+:、-: 与字面量。"""
+    spans = _strip_literals_spans(code_line)
+    depth = 0
+    n = len(code_line)
+    i = 0
+    while i < n:
+        if _in_spans(i, spans):
+            i += 1
+            continue
+        ch = code_line[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == ":" and depth == 0:
+            prev = code_line[i - 1] if i > 0 else ""
+            nxt = code_line[i + 1] if i + 1 < n else ""
+            if prev in {":", "+", "-"} or nxt == ":":
+                i += 2 if nxt == ":" else 1
+                continue
+            return i
+        i += 1
+    return None
+
+
+def _find_trailing_comma(code_line):
+    """若行尾为顶层（括号深度 0）逗号则返回其索引，否则返回 None。"""
+    stripped = code_line.rstrip(" \t")
+    if not stripped.endswith(","):
+        return None
+    spans = _strip_literals_spans(stripped)
+    depth = 0
+    limit = len(stripped) - 1
+    for i in range(limit):
+        if _in_spans(i, spans):
+            continue
+        ch = stripped[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+    return limit if depth == 0 else None
+
+
+def _has_top_level_semicolon(text):
+    spans = _strip_literals_spans(text)
+    depth = 0
+    for i, ch in enumerate(text):
+        if _in_spans(i, spans):
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == ";" and depth == 0:
+            return True
+    return False
+
+
+def _case_items(source, body_start, body_end, inner_ranges):
+    """提取单个 case 块内的直接项 (row, sep_ch, sep_idx, lhs_len, sep_col, body_col, has_body)。"""
+    start_row = source.point(body_start)["line"] - 1
+    end_row = source.point(body_end)["line"] - 1
+    items = []
+    begin_depth = 0
+    in_stmt = False
+
+    for row in range(start_row, end_row + 1):
+        row_start = source.starts[row]
+        if any(a <= row_start < b for a, b in inner_ranges):
+            continue
+        code_line = source.code_lines[row].rstrip("\r\n")
+        if row == start_row:
+            tail = source.code[body_start:row_start + len(code_line)]
+            if not tail.strip():
+                continue
+        if row == end_row:
+            head = source.code[row_start:body_end]
+            if not head.strip():
+                continue
+        if not code_line.strip() or code_line.lstrip().startswith("`"):
+            continue
+
+        if begin_depth > 0:
+            for kw in BLOCK_KW.finditer(code_line):
+                if kw[0] == "begin":
+                    begin_depth += 1
+                elif begin_depth > 0:
+                    begin_depth -= 1
+            continue
+
+        if in_stmt:
+            for kw in BLOCK_KW.finditer(code_line):
+                if kw[0] == "begin":
+                    begin_depth += 1
+                elif begin_depth > 0:
+                    begin_depth -= 1
+            if begin_depth > 0 or _has_top_level_semicolon(code_line):
+                in_stmt = False
+            continue
+
+        sep_idx = _find_top_level_colon(code_line)
+        if sep_idx is not None:
+            lhs = code_line[:sep_idx].rstrip(" \t")
+            lhs_len = len(lhs.expandtabs(4))
+            sep_col = len(code_line[:sep_idx].expandtabs(4))
+            rhs_raw = code_line[sep_idx + 1:]
+            rhs_stripped = rhs_raw.lstrip(" \t")
+            has_body = bool(rhs_stripped)
+            body_col = (
+                len(code_line[:sep_idx + 1 + (len(rhs_raw) - len(rhs_stripped))].expandtabs(4))
+                if has_body else None
+            )
+            items.append((row, ":", sep_idx, lhs_len, sep_col, body_col, has_body))
+            for kw in BLOCK_KW.finditer(rhs_stripped):
+                if kw[0] == "begin":
+                    begin_depth += 1
+                elif begin_depth > 0:
+                    begin_depth -= 1
+            if begin_depth == 0 and (not rhs_stripped or not _has_top_level_semicolon(rhs_stripped)):
+                in_stmt = True
+            continue
+
+        comma_idx = _find_trailing_comma(code_line)
+        if comma_idx is not None:
+            lhs = code_line[:comma_idx].rstrip(" \t")
+            lhs_len = len(lhs.expandtabs(4))
+            sep_col = len(code_line[:comma_idx].expandtabs(4))
+            items.append((row, ",", comma_idx, lhs_len, sep_col, None, False))
+
+    return items
+
+
+def targets(source):
+    """产出 case 项的对齐目标 (row, sep_ch, sep_idx, lhs_len, sep_col, body_col, has_body, target_sep, target_body)。"""
+    ranges = list(_case_ranges(source.code))
+    for idx, (opening, body_start, body_end) in enumerate(ranges):
+        inner = [(s, e) for j, (s, _, e) in enumerate(ranges) if j != idx and opening < s and e < body_end]
+        items = _case_items(source, body_start, body_end, inner)
+        if not items:
+            continue
+        max_lhs = max(it[3] for it in items)
+        min_grid = ((max_lhs // 4) + 1) * 4
+        columns = Counter(it[4] for it in items)
+        target_sep = min(
+            (c for c in columns if c >= min_grid and c % 4 == 0),
+            key=lambda c: (-columns[c], c),
+            default=min_grid,
+        )
+        target_body = ((target_sep // 4) + 1) * 4
+        for it in items:
+            yield (*it, target_sep, target_body)
+
 
 def check(source):
-    """读取共享源码视图并逐条报告。"""
-    for m in re.finditer(r"^[ \t]*(default|(?:ST|S)_[A-Z0-9_]+)([ \t]*):([ \t]*)(?=\S)",source.code,re.M):
-        if not m[2] or m[3]!=" ":
-            yield Finding(*m.span(),"已识别 case 标签的冒号前须留空，同行正文前留一个空格。")
+    """检查每个 case 块内的分隔符与同行语句是否对齐到连续的四空格制表位。"""
+    for row, sep_ch, sep_idx, _lhs_len, sep_col, body_col, has_body, target_sep, target_body in targets(source):
+        line_start = source.starts[row]
+        if sep_col != target_sep:
+            yield Finding(
+                line_start + sep_idx,
+                line_start + sep_idx + 1,
+                f"case 项分隔符 '{sep_ch}' 应对齐到 4 空格制表位（第 {target_sep + 1} 列），实际为第 {sep_col + 1} 列。",
+            )
+        elif sep_ch == ":" and has_body and body_col != target_body:
+            yield Finding(
+                line_start + sep_idx,
+                line_start + sep_idx + 1,
+                f"case 项冒号后的同行语句/begin 应对齐到下一个 4 空格制表位（第 {target_body + 1} 列），实际为第 {body_col + 1} 列。",
+            )
 
 
 if __name__ == "__main__":
