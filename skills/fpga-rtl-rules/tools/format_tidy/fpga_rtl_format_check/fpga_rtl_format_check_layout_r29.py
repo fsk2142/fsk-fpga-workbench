@@ -3,7 +3,7 @@
 
 import re
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import type_declaration_columns
+from fpga_rtl_format_common.layout import next_tab_stop, type_declaration_columns
 
 
 RULE_ID = "R29"
@@ -55,8 +55,8 @@ def enum_member_eq_targets(source):
             j += 1
         if group:
             max_lhs = max(item[2] for item in group)
-            target_eq = ((max_lhs // 4) + 1) * 4
-            target_rhs = ((target_eq // 4) + 1) * 4
+            target_eq = next_tab_stop(max_lhs)
+            target_rhs = next_tab_stop(target_eq)
             for eq_pos, ws_before_start, lhs_len, eq_col, rhs_ws_end, rhs_col in group:
                 yield eq_pos, ws_before_start, lhs_len, eq_col, rhs_ws_end, rhs_col, target_eq, target_rhs
         i = j + 1

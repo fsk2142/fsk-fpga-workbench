@@ -3,7 +3,7 @@
 
 import re
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import ATTRIBUTE_INSTANCE, indentation, is_module_header, read_list, section_groups
+from fpga_rtl_format_common.layout import ATTRIBUTE_INSTANCE, indentation, is_module_header, next_tab_stop, read_list, section_groups
 
 
 RULE_ID = "R06"
@@ -46,7 +46,7 @@ def skip_space(line, offset):
 
 def aligned_column(target, previous_end):
     """目标列被占用时，留出分隔并顺延到下一个四空格列位。"""
-    return max(target, (previous_end // 4 + 1) * 4)
+    return max(target, next_tab_stop(previous_end))
 
 
 def parameter_field(line, prefix):

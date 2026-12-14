@@ -24,6 +24,7 @@ import re
 from bisect import bisect_right
 
 from fpga_rtl_format_common import Finding, run
+from fpga_rtl_format_common.layout import ceil_tab_stop, next_tab_stop
 
 
 RULE_ID = "R59"
@@ -228,7 +229,7 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None,
 
         if opening_breaks is not None:
             opening_breaks.extend(gaps)
-        floor = -(-base_column // 4) * 4
+        floor = ceil_tab_stop(base_column)
         # 确定同级三目基准列 anchor0（严格落在 4 空格制表位）：
         # 不移动 always 内的 <= / =，仅将 `:` 与续行 `?` 吸附到最近的 4 空格制表位 floor >= eq_col；
         # 若首个 0 级 `?` 自成续行，允许它在 floor 或 floor+4 并作为锚点。
@@ -256,7 +257,7 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None,
                     if tail_stripped:
                         ws_len = len(tail) - len(tail_stripped)
                         actual_expr_col = len(line_no_eol[:tok_idx + 1 + ws_len].expandtabs(4))
-                        target_expr_col = ((expected // 4) + 1) * 4
+                        target_expr_col = next_tab_stop(expected)
                         if actual_expr_col != target_expr_col:
                             lead_gaps.append((
                                 row,
@@ -276,7 +277,7 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None,
                 op_end_col = len(line_no_eol[:op_end_idx].expandtabs(4))
                 ws_len = len(tail) - len(tail_stripped)
                 actual_rhs_col = len(line_no_eol[:op_end_idx + ws_len].expandtabs(4))
-                target_rhs = ((max(op_end_col, floor) // 4) + 1) * 4
+                target_rhs = next_tab_stop(max(op_end_col, floor))
                 if actual_rhs_col != target_rhs:
                     op_rhs_gaps.append((
                         first_row,
@@ -305,7 +306,7 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None,
                 if tail_stripped:
                     ws_len = len(tail) - len(tail_stripped)
                     actual_expr_col = len(line_no_eol[:tok_idx + op_len + ws_len].expandtabs(4))
-                    target_expr_col = (((expected + op_len) // 4) + 1) * 4
+                    target_expr_col = next_tab_stop(expected + op_len)
                     if actual_expr_col != target_expr_col:
                         lead_gaps.append((
                             row,

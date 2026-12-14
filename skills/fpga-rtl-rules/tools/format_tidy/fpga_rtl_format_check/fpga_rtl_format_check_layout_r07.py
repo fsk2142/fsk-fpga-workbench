@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import instances, read_list
+from fpga_rtl_format_common.layout import instances, next_tab_stop, read_list
 
 
 RULE_ID = "R07"
@@ -37,9 +37,9 @@ def instance_targets(source, uncertain=None):
                 rows.append((name_end_pos, left, right, name_end_col, value))
         if not rows:
             continue
-        left_column = max(68, max((ne // 4 + 1) * 4 for _, _, _, ne, _ in rows))
+        left_column = max(68, max(next_tab_stop(ne) for _, _, _, ne, _ in rows))
         max_val_end = max(left_column + (2 + len(v) if v else 1) for _, _, _, _, v in rows)
-        right_column = ((max_val_end // 4) + 1) * 4
+        right_column = next_tab_stop(max_val_end)
         for name_end_pos, left, right, name_end_col, value in rows:
             yield name_end_pos, left, right, name_end_col, value, left_column, right_column
 

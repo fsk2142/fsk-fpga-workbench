@@ -5,6 +5,7 @@ import re
 from collections import Counter
 
 from fpga_rtl_format_common import Finding, INLINE_WAIVER, run
+from fpga_rtl_format_common.layout import next_tab_stop
 from fpga_rtl_format_check_layout_r59 import ASSIGN
 
 
@@ -41,8 +42,8 @@ def _find_top_level_eq(line_no_eol):
 def _emit_group_targets(groups):
     for g in groups:
         max_lhs = max(item[2] for item in g)
-        target_eq = ((max_lhs // 4) + 1) * 4
-        target_rhs = ((target_eq // 4) + 1) * 4
+        target_eq = next_tab_stop(max_lhs)
+        target_rhs = next_tab_stop(target_eq)
         for eq_pos, ws_before_start, lhs_len, eq_col, rhs_ws_end, rhs_col, has_same_line_rhs in g:
             yield (eq_pos, ws_before_start, lhs_len, eq_col, rhs_ws_end, rhs_col,
                    has_same_line_rhs, target_eq, target_rhs)

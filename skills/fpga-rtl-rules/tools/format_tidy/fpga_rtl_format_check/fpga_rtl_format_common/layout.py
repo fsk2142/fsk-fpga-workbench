@@ -31,6 +31,16 @@ SIGNAL_TYPES = frozenset("logic wire reg bit tri tri0 tri1 uwire wand wor intege
 ATTRIBUTE_SIGNAL_TYPES = SIGNAL_TYPES | frozenset("triand trior trireg".split())
 
 
+def next_tab_stop(column, width=4):
+    """返回严格大于 column 的下一个 4 空格制表位（至少留 1 空格）。"""
+    return ((column // width) + 1) * width
+
+
+def ceil_tab_stop(column, width=4):
+    """返回不小于 column 的最近 4 空格制表位。"""
+    return -(-column // width) * width
+
+
 def attribute_spans(source):
     """定位实际属性的分隔符；引号、注释和指令中的同形文本不参与。"""
     return ATTRIBUTE_INSTANCE.finditer(source.code)

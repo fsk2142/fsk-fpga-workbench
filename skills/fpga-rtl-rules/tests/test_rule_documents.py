@@ -36,6 +36,29 @@ class RuleDocumentTests(unittest.TestCase):
         import check_rtl_style
         self.assertEqual(check_rtl_style._TOTAL_RULES, len(load_rules()))
 
+    def test_topic_tier_indices_match_profiles(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools/format_tidy/fpga_rtl_format_check"))
+        from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
+
+        doc_core, doc_habits, doc_full = set(), set(), set()
+        for p in sorted((ROOT / 'references/rules').glob('*.md')):
+            text = p.read_text(encoding='utf-8')
+            m_c = re.search(r"^> - \*\*`core`[^\n]*\*\*：([^\n]+)$", text, re.M)
+            m_h = re.search(r"^> - \*\*`habits`[^\n]*\*\*：([^\n]+)$", text, re.M)
+            m_f = re.search(r"^> - \*\*`full`[^\n]*\*\*：([^\n]+)$", text, re.M)
+            self.assertIsNotNone(m_c, f"missing core index in {p.name}")
+            self.assertIsNotNone(m_h, f"missing habits index in {p.name}")
+            self.assertIsNotNone(m_f, f"missing full index in {p.name}")
+            doc_core.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_c.group(1)))
+            doc_habits.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_h.group(1)))
+            doc_full.update(re.findall(r"`([A-Z]\d+[a-z]?)`", m_f.group(1)))
+        self.assertEqual(doc_core, set(CORE_RULES))
+        self.assertEqual(doc_habits, set(HABITS_RULES))
+        self.assertEqual(doc_core | doc_habits | doc_full, EXPECTED)
+        self.assertEqual(doc_core & doc_habits, set())
+        self.assertEqual((doc_core | doc_habits) & doc_full, set())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import read_list
+from fpga_rtl_format_common.layout import next_tab_stop, read_list
 
 
 RULE_ID = "R34"
@@ -194,14 +194,14 @@ def targets(source):
         if not items:
             continue
         max_lhs = max(it[3] for it in items)
-        min_grid = ((max_lhs // 4) + 1) * 4
+        min_grid = next_tab_stop(max_lhs)
         columns = Counter(it[4] for it in items)
         target_sep = min(
             (c for c in columns if c >= min_grid and c % 4 == 0),
             key=lambda c: (-columns[c], c),
             default=min_grid,
         )
-        target_body = ((target_sep // 4) + 1) * 4
+        target_body = next_tab_stop(target_sep)
         for it in items:
             yield (*it, target_sep, target_body)
 
@@ -262,9 +262,9 @@ def case_assign_targets(source):
         if not assign_rows:
             continue
         max_proj_lhs = max(r[10] for r in assign_rows)
-        target_eq = ((max_proj_lhs // 4) + 1) * 4
+        target_eq = next_tab_stop(max_proj_lhs)
         for row, lhs_end_idx, op_idx, op_end_idx, rhs_idx, op_text, cur_lhs_end, cur_op_col, cur_rhs_col, has_rhs, _ in assign_rows:
-            target_rhs = (((target_eq + len(op_text)) // 4) + 1) * 4
+            target_rhs = next_tab_stop(target_eq + len(op_text))
             yield (
                 row, lhs_end_idx, op_idx, op_end_idx, rhs_idx, op_text,
                 cur_lhs_end, cur_op_col, cur_rhs_col, has_rhs, target_eq, target_rhs,
