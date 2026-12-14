@@ -221,8 +221,8 @@ class TemplateRulesTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_check'))
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
-        self.assertEqual(len(CORE_RULES), 40)
-        self.assertEqual(len(HABITS_RULES), 19)
+        self.assertEqual(len(CORE_RULES), 54)
+        self.assertEqual(len(HABITS_RULES), 24)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
@@ -503,10 +503,10 @@ class TemplateRulesTests(unittest.TestCase):
         )
         # 1) Flat 4-branch ternary aligned -> PASS
         flat_ok = header + (
-            "assign y0   = (a) ? 1'b1\n"
-            "            : (b) ? 1'b0\n"
-            "            : (c) ? 1'b1\n"
-            "            : 1'b0;\n"
+            "assign y0   =   (a) ? 1'b1\n"
+            "            :   (b) ? 1'b0\n"
+            "            :   (c) ? 1'b1\n"
+            "            :   1'b0;\n"
             "endmodule\n"
         )
         # 2) Stair-stepped flat ternary -> FAIL R59 (both ':' stair-steps and '?' drifts)
@@ -519,18 +519,18 @@ class TemplateRulesTests(unittest.TestCase):
         )
         # 3) 2-level nested ternary (true branch +4, parenthesized false-branch keeps level) -> PASS
         nested_ok = header + (
-            "assign y1   = (a) ? (b ? 1'b1 : 1'b0)\n"
-            "            : (c) ? (a ? 1'b1\n"
-            "                : 1'b0)\n"
-            "            : (b ? 1'b0\n"
-            "            : 1'b1);\n"
+            "assign y1   =   (a) ? (b ? 1'b1 : 1'b0)\n"
+            "            :   (c) ? (a ? 1'b1\n"
+            "                :   1'b0)\n"
+            "            :   (b ? 1'b0\n"
+            "            :   1'b1);\n"
             "endmodule\n"
         )
-        # 4) Continuation '?' + ':' both aligned at base + 4 -> PASS
+        # 4) Continuation '?' + ':' both aligned at base + 4 (4-space tab stop after '?' / ':') -> PASS
         cont_ok = header + (
-            "assign y2   = (a)\n"
-            "                ? 1'b1\n"
-            "                : 1'b0;\n"
+            "assign y2   =   (a)\n"
+            "                ?   1'b1\n"
+            "                :   1'b0;\n"
             "endmodule\n"
         )
         with TemporaryDirectory() as tmp:
@@ -602,15 +602,28 @@ class TemplateRulesTests(unittest.TestCase):
         )
         # 5) Inner parenthesized ternary & single-line case item & multi-assign comma -> PASS R59 (no crash)
         exempt_ok = header + (
-            "assign y0   = (a)\n"
-            "            ? (b ? 1'b1 : 1'b0)\n"
-            "            : 1'b0;\n"
+            "assign y0   =   (a)\n"
+            "            ?   (b ? 1'b1 : 1'b0)\n"
+            "            :   1'b0;\n"
             "assign y1 = 1'b0, y2 = 1'b1;\n"
             "always_comb begin\n"
             "    case (st)\n"
             "        ST_A : y2 = a ? 1'b1 : 1'b0;\n"
             "        default : y2 = 1'b0;\n"
             "    endcase\n"
+            "end\n"
+            "endmodule\n"
+        )
+        # 6) Scheme C: always_ff '<=' stays in place, ':' snaps to next 4-space tab stop (col 20) & RHS to col 20/24
+        scheme_c_bad = header + (
+            "logic [4:0] div_cnt;\n"
+            "always_ff @(posedge clk or negedge rst_n) begin\n"
+            "    if (!rst_n) begin\n"
+            "        div_cnt <= 5'd0;\n"
+            "    end else begin\n"
+            "        div_cnt <= (a != 1'b0) ? 5'd20\n"
+            "                 : 5'd0;\n"
+            "    end\n"
             "end\n"
             "endmodule\n"
         )
@@ -636,19 +649,24 @@ class TemplateRulesTests(unittest.TestCase):
             )
             self.assertTrue(run_rules('plain_2line.sv', plain_2line, ['V18'])['V18'])
 
-            self.assertEqual(len(run_rules('p1.sv', proc_1line, ['R59'])['R59']), 2)
+            self.assertEqual(len(run_rules('p1.sv', proc_1line, ['R59'])['R59']), 4)
             p1_fixed = fix_r59(proc_1line.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_rules('p1_fix.sv', p1_fixed, ['R59', 'R63']), {'R59': [], 'R63': []})
 
-            self.assertEqual(len(run_rules('tc.sv', trailing_colon, ['R59'])['R59']), 3)
+            self.assertEqual(len(run_rules('tc.sv', trailing_colon, ['R59'])['R59']), 4)
             tc_fixed = fix_r59(trailing_colon.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_rules('tc_fix.sv', tc_fixed, ['R59']), {'R59': []})
 
-            self.assertEqual(len(run_rules('iec.sv', inline_end_colon, ['R59'])['R59']), 1)
+            self.assertTrue(len(run_rules('iec.sv', inline_end_colon, ['R59'])['R59']) >= 1)
             iec_fixed = fix_r59(inline_end_colon.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_rules('iec_fix.sv', iec_fixed, ['R59']), {'R59': []})
 
             self.assertEqual(run_rules('ex.sv', exempt_ok, ['R59']), {'R59': []})
+
+            self.assertTrue(run_rules('sc_bad.sv', scheme_c_bad, ['R59'])['R59'])
+            sc_fixed = fix_r59(scheme_c_bad.encode('utf-8'), '.sv').decode('utf-8')
+            self.assertIn("        div_cnt <=  (a != 1'b0) ? 5'd20\n                :   5'd0;\n", sc_fixed)
+            self.assertEqual(run_rules('sc_fix.sv', sc_fixed, ['R59', 'R63']), {'R59': [], 'R63': []})
 
     def test_r34_case_colon_comma_and_body_tab_stop(self):
         import json
@@ -713,8 +731,8 @@ class TemplateRulesTests(unittest.TestCase):
             "        2'b01       :\n"
             "            y = a\n"
             "              && b;\n"
-            "        2'b10       :   y = a\n"
-            "                          && b;\n"
+            "        2'b10       :   y   =   a\n"
+            "                            &&  b;\n"
             "        default     :   ;\n"
             "    endcase\n"
             "end\n"
@@ -759,22 +777,36 @@ class TemplateRulesTests(unittest.TestCase):
 
         cli = ROOT / 'scripts/fsk_wb.py'
         header = "// Author : FSK\nmodule m (input logic a, input logic b, output logic o_cmd_50_pulse_us, output logic o_rx_err_pulse);\n"
-        # 1) max_lhs=24 ("assign o_cmd_50_pulse_us") -> 1 tab stop = col 28 (28 spaces -> 4 spaces after name) -> PASS
+        # 1) max_lhs=24 ("assign o_cmd_50_pulse_us") -> 1 tab stop = col 28, RHS at col 32 (=   rhs) -> PASS
         tab_exact = header + (
-            "assign o_cmd_50_pulse_us    = a;\n"
-            "assign o_rx_err_pulse       = b;\n"
+            "assign o_cmd_50_pulse_us    =   a;\n"
+            "assign o_rx_err_pulse       =   b;\n"
             "endmodule\n"
         )
-        # 2) Wider 4-space tab stop (col 36) -> PASS (Option A)
+        # 2) Over-padded tab stop (col 36 instead of exact next tab stop col 28) -> FAIL R08
         tab_wider = header + (
-            "assign o_cmd_50_pulse_us            = a;\n"
-            "assign o_rx_err_pulse               = b;\n"
+            "assign o_cmd_50_pulse_us            =   a;\n"
+            "assign o_rx_err_pulse               =   b;\n"
+            "endmodule\n"
+        )
+        # 2b) Single & grouped localparam over-padded -> FAIL R08, tidy -> exact 1 tab stop
+        param_over = header + (
+            "                localparam  int     unsigned                        CLK_FREQ_HZ             = 125_000_000;\n"
+            "\n"
+            "                localparam  logic   [7:0]                           CFG_ID          =   8'h08;\n"
+            "                localparam  logic   [7:0]                           CFG_SUBID       =   8'h02;\n"
             "endmodule\n"
         )
         # 3) Off-grid (col 25 -> 1 space after name) -> FAIL R08
         off_grid = header + (
             "assign o_cmd_50_pulse_us = a;\n"
             "assign o_rx_err_pulse    = b;\n"
+            "endmodule\n"
+        )
+        # 4) '=' on grid but RHS 1 space after '=' -> FAIL R08
+        rhs_1space = header + (
+            "assign o_cmd_50_pulse_us    = a;\n"
+            "assign o_rx_err_pulse       = b;\n"
             "endmodule\n"
         )
         with TemporaryDirectory() as tmp:
@@ -788,9 +820,406 @@ class TemplateRulesTests(unittest.TestCase):
                 return out['files'][0]['rules'][0]['findings']
 
             self.assertEqual(run_r08('tab_exact.sv', tab_exact), [])
-            self.assertEqual(run_r08('tab_wider.sv', tab_wider), [])
+            self.assertEqual(len(run_r08('tab_wider.sv', tab_wider)), 2)
+            self.assertEqual(len(run_r08('param_over.sv', param_over)), 3)
+            p_po = Path(tmp) / 'param_over_tidy.sv'
+            p_po.write_text(param_over, encoding='utf-8', newline='\n')
+            proc_po = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_po)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_po.returncode, 0, proc_po.stdout + proc_po.stderr)
+            po_text = p_po.read_text(encoding='utf-8')
+            self.assertIn("CLK_FREQ_HZ =   125_000_000;\n", po_text)
+            self.assertIn("CFG_ID      =   8'h08;\n", po_text)
+            self.assertIn("CFG_SUBID   =   8'h02;\n", po_text)
+            self.assertEqual(run_r08('param_over_ok.sv', po_text), [])
+
+            # 2c) WAIVE line between assigns does not split group, and single assign aligns to exact 1 tab stop
+            waive_assign = header + (
+                "assign o_cmd_50_pulse_us            = a;\n"
+                "// WAIVE[R20]: 同组无环依赖\n"
+                "assign o_rx_err_pulse   =   b;\n"
+                "\n"
+                "assign single_sig                   = a;\n"
+                "endmodule\n"
+            )
+            p_wa = Path(tmp) / 'waive_assign.sv'
+            p_wa.write_text(waive_assign, encoding='utf-8', newline='\n')
+            proc_wa = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_wa)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_wa.returncode, 0, proc_wa.stdout + proc_wa.stderr)
+            wa_text = p_wa.read_text(encoding='utf-8')
+            self.assertIn("assign o_cmd_50_pulse_us    =   a;\n", wa_text)
+            self.assertIn("assign o_rx_err_pulse       =   b;\n", wa_text)
+            self.assertIn("assign single_sig   =   a;\n", wa_text)
+            self.assertEqual(run_r08('waive_assign_ok.sv', wa_text), [])
+
+            # 2d) Multi-line localparam continuations stay in the same group so '=' aligns across them
+            ml_param = header + (
+                "                localparam  int     unsigned                        RX_BYTE_TMO_CYC =\n"
+                "                    (1 == 0) ? 0 : 1;\n"
+                "                localparam  int     unsigned                        TMO_W   =\n"
+                "                    (RX_BYTE_TMO_CYC <= 1) ? 1 : $clog2(RX_BYTE_TMO_CYC);\n"
+                "endmodule\n"
+            )
+            p_ml = Path(tmp) / 'ml_param.sv'
+            p_ml.write_text(ml_param, encoding='utf-8', newline='\n')
+            proc_ml = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_ml)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_ml.returncode, 0, proc_ml.stdout + proc_ml.stderr)
+            ml_text = p_ml.read_text(encoding='utf-8')
+            self.assertIn("RX_BYTE_TMO_CYC =\n", ml_text)
+            self.assertIn("TMO_W           =\n", ml_text)
+            self.assertEqual(run_r08('ml_param_ok.sv', ml_text), [])
             bad_hits = run_r08('off_grid.sv', off_grid)
             self.assertEqual(len(bad_hits), 2, bad_hits)
+            self.assertEqual(len(run_r08('rhs_1space.sv', rhs_1space)), 2)
+
+            p_tidy = Path(tmp) / 'tidy_r08.sv'
+            p_tidy.write_text(off_grid, encoding='utf-8', newline='\n')
+            proc = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_tidy)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(run_r08('tidy_r08.sv', p_tidy.read_text(encoding='utf-8')), [])
+
+    def test_r08_params_r06_r03_fixers_and_no_v5_fixer(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_cleanup'))
+        from fpga_rtl_format_cleanup_common import load_fixers
+        from fpga_rtl_format_cleanup import ORDER
+
+        self.assertNotIn('V5', load_fixers())
+        self.assertNotIn('V5', ORDER)
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        # 1) R08 on localparam group (including folded V15 line)
+        param_bad = (
+            "// Author : FSK\n"
+            "module m (input logic a, output logic b);\n"
+            "localparam int SHORT_P = 8'd1;\n"
+            "localparam int LONGER_P = 8'd2;\n"
+            "localparam int FOLDED_P =\n"
+            "                    8'd3;\n"
+            "endmodule\n"
+        )
+        # 2) R06 on ordinary misaligned ports, localparam, and internal register
+        r06_bad = (
+            "// Author : FSK\n"
+            "`resetall\n"
+            "`timescale 1ns/1ps\n"
+            "`default_nettype none\n\n"
+            "//==================================================================================//\n"
+            "//    Interface                                                                     //\n"
+            "//==================================================================================//\n"
+            "module m (\n"
+            "  input wire i_clk,\n"
+            "  input wire [7:0] i_data,\n"
+            "  output logic o_vld\n"
+            ");\n"
+            "//==================================================================================//\n"
+            "//    Local Parameters                                                              //\n"
+            "//==================================================================================//\n"
+            "                localparam int P_W = 8;\n"
+            "//==================================================================================//\n"
+            "//    Registers                                                                     //\n"
+            "//==================================================================================//\n"
+            "                logic [7:0] data_r;\n"
+            "endmodule\n"
+        )
+        # 3) R03 on prologue gap + Interface box gap
+        r03_bad = (
+            "// Author : FSK\n"
+            "`resetall\n\n"
+            "`timescale 1ns/1ps\n"
+            "`default_nettype none\n"
+            "//==================================================================================//\n"
+            "//    Interface                                                                     //\n"
+            "//==================================================================================//\n"
+            "module m (input logic i_clk);\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_check(name, text, rule):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--rule', rule, '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return out['files'][0]['rules'][0]['findings']
+
+            def run_tidy(name, text, rule):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                proc = subprocess.run(
+                    [sys.executable, '-B', str(cli), 'tidy', '--rule', rule, '--apply', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return p.read_text(encoding='utf-8')
+
+            self.assertTrue(run_check('p_bad.sv', param_bad, 'R08'))
+            p_fixed = run_tidy('p_tidy.sv', param_bad, 'R08')
+            self.assertIn('localparam int FOLDED_P =\n', p_fixed)
+            self.assertIn("localparam int SHORT_P  =   8'd1;\n", p_fixed)
+            self.assertEqual(run_check('p_ok.sv', p_fixed, 'R08'), [])
+
+            self.assertTrue(run_check('r06_bad.sv', r06_bad, 'R06'))
+            r06_fixed = run_tidy('r06_tidy.sv', r06_bad, 'R06')
+            self.assertEqual(run_check('r06_ok.sv', r06_fixed, 'R06'), [])
+
+            self.assertTrue(run_check('r03_bad.sv', r03_bad, 'R03'))
+            r03_fixed = run_tidy('r03_tidy.sv', r03_bad, 'R03')
+            self.assertEqual(run_check('r03_ok.sv', r03_fixed, 'R03'), [])
+
+    def test_r07_instance_port_4space_tab_stop(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        header = (
+            "// Author : FSK\n"
+            "module m (input logic i_rst, input logic tx_lite_fill_done_valid, output logic lite_tx_heartbeat_enable);\n"
+        )
+        # ')' at col 95 (not 4-space tab stop) -> FAIL R07; tidy -> ')' at col 96 (0-based) -> PASS R07 & R27
+        inst_bad = header + (
+            "sub u_sub (\n"
+            "    .i_cfg_reset                                                    ( i_rst                    ),\n"
+            "    .i_tx_fill_done_valid                                           ( tx_lite_fill_done_valid  ),\n"
+            "    .o_hb_enable                                                    ( lite_tx_heartbeat_enable )\n"
+            ");\n"
+            "endmodule\n"
+        )
+        inst_wider_ok = header + (
+            "sub u_sub (\n"
+            "    .i_cfg_reset                                                    ( i_rst                         ),\n"
+            "    .i_tx_fill_done_valid                                           ( tx_lite_fill_done_valid       ),\n"
+            "    .o_hb_enable                                                    ( lite_tx_heartbeat_enable      )\n"
+            ");\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            def run_rules(name, text, rules):
+                p = Path(tmp) / name
+                p.write_text(text, encoding='utf-8', newline='\n')
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                     '--json', '--root', tmp, str(p)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return {r['rule_id']: r['findings'] for r in out['files'][0]['rules']}
+
+            self.assertEqual(len(run_rules('bad.sv', inst_bad, ['R07'])['R07']), 3)
+            p_tidy = Path(tmp) / 'tidy.sv'
+            p_tidy.write_text(inst_bad, encoding='utf-8', newline='\n')
+            proc = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R07', '--apply', '--root', tmp, str(p_tidy)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            fixed_text = p_tidy.read_text(encoding='utf-8')
+            self.assertIn('( lite_tx_heartbeat_enable  )\n', fixed_text)
+            self.assertEqual(run_rules('fixed.sv', fixed_text, ['R07', 'R27']), {'R07': [], 'R27': []})
+            # Over-padded ')' at col 100 instead of exact next tab stop col 96 -> FAIL R07
+            self.assertEqual(len(run_rules('wider.sv', inst_wider_ok, ['R07'])['R07']), 3)
+
+    def test_batch2_fixers_and_v27_v28_guardrails(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        box_hdr = (
+            "//==================================================================================//\n"
+            "//    Sequential Logic                                                              //\n"
+            "//==================================================================================//\n"
+        )
+        dirty = (
+            "// Author : FSK\n"
+            "module m #(parameter int DEPTH = 8) (input logic i_clk, input logic i_rst, input logic [7:0] i_a, output logic [7:0] o_b);\n"
+            + box_hdr + "\n"
+            "// DATA: 同步器与边界测试\n"
+            "logic [7 : 0] tmp;\n"
+            "logic [7:0] slice_v;\n"
+            "assign slice_v = i_a[0+:4];\n"
+            "always_ff @ (posedge i_clk) begin\n"
+            "    if(i_rst) begin\n"
+            "        tmp <= 8'd0;\n"
+            "    end else begin\n"
+            "        tmp <= i_a;\n"
+            "    end\n"
+            "end\n"
+            "// DATA: 第二过程块缺少空行\n"
+            "always_comb begin\n"
+            "    o_b = tmp;\n"
+            "end\n"
+            "sub u_sub (\n"
+            "    .i_a(i_a) ,\n"
+            "    .o_b(o_b)\n"
+            ");\n"
+            "endmodule\n"
+        )
+        guard_src = (
+            "// Author : FSK\n"
+            "module g #(parameter int DEPTH = 8, parameter int MIN2 = 4) (input logic i_clk);\n"
+            "localparam int W_BAD = $clog2(DEPTH);\n"
+            "localparam int W_OK1 = (DEPTH <= 1) ? 1 : $clog2(DEPTH);\n"
+            "localparam int W_OK2 = $clog2(DEPTH) + 1;\n"
+            "// WAIVE[V28]: 架构保证 MIN2 >= 2\n"
+            "localparam int W_WAIVE = $clog2(MIN2);\n"
+            "logic sig_meta;\n"
+            "(* ASYNC_REG = \"TRUE\" *)\n"
+            "logic ok_sync;\n"
+            "// WAIVE[V27]: 非跨时钟域普通标志\n"
+            "logic local_sync;\n"
+            "endmodule\n"
+        )
+        with TemporaryDirectory() as tmp:
+            p_dirty = Path(tmp) / 'dirty.sv'
+            p_dirty.write_text(dirty, encoding='utf-8', newline='\n')
+            rules = ['R22', 'R23', 'R24', 'R27', 'R28', 'R33']
+            before = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                 '--json', '--root', tmp, str(p_dirty)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']
+            for r in before:
+                self.assertTrue(r['findings'], f"expected finding before tidy for {r['rule_id']}")
+
+            proc = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', *sum([['--rule', r] for r in rules], []),
+                 '--apply', '--root', tmp, str(p_dirty)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            after = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                 '--json', '--root', tmp, str(p_dirty)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']
+            for r in after:
+                self.assertEqual(r['findings'], [], f"expected 0 findings after tidy for {r['rule_id']}")
+
+            p_g = Path(tmp) / 'guard.sv'
+            p_g.write_text(guard_src, encoding='utf-8', newline='\n')
+            g_out = {r['rule_id']: r for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V27', '--rule', 'V28',
+                 '--json', '--root', tmp, str(p_g)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(g_out['V27']['findings']), 1)
+            self.assertIn('sig_meta', g_out['V27']['findings'][0]['reason'])
+            self.assertEqual(len(g_out['V28']['findings']), 1)
+            self.assertIn('DEPTH', g_out['V28']['findings'][0]['reason'])
+
+            # Custom typedef internal declaration in Registers indented at col 5 -> FAIL R06, tidy -> col 17 & col 69
+            r06_custom = (
+                "// Author : FSK\n"
+                "module m (input logic i_clk);\n"
+                "//==================================================================================//\n"
+                "//    Registers                                                                     //\n"
+                "//==================================================================================//\n"
+                "// PROTO: 锁存的 AXI-Lite 子系统数据类型\n"
+                "    c2d_axil_type_t                                                 axil_type;\n"
+                "endmodule\n"
+            )
+            p_r06 = Path(tmp) / 'r06_custom.sv'
+            p_r06.write_text(r06_custom, encoding='utf-8', newline='\n')
+            r06_before = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R06', '--json', '--root', tmp, str(p_r06)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules'][0]['findings']
+            self.assertEqual(len(r06_before), 1)
+            proc_r06 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R06', '--apply', '--root', tmp, str(p_r06)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_r06.returncode, 0, proc_r06.stdout + proc_r06.stderr)
+            r06_after_text = p_r06.read_text(encoding='utf-8')
+            self.assertIn("                c2d_axil_type_t                                     axil_type;\n", r06_after_text)
+            r06_after = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R06', '--json', '--root', tmp, str(p_r06)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules'][0]['findings']
+            self.assertEqual(r06_after, [])
+
+            # Stranded logical continuation '||' must snap to '=' col (R59), and bare blank line between assigns fails V10
+            r59_v10_src = (
+                "// Author : FSK\n"
+                "module m (input logic a, input logic b, output logic o_arvalid, output logic o_y);\n"
+                "//==================================================================================//\n"
+                "//    Combinational Logic                                                           //\n"
+                "//==================================================================================//\n"
+                "// DATA: 逻辑续行与裸空行测试\n"
+                "assign o_arvalid    =   a && b && (a || b)\n"
+                "                                    ||  (a && b && (a || b) && (a || b) && (a || b) && (a || b) && (a || b) && (a || b));\n"
+                "\n"
+                "assign o_y  =   a;\n"
+                "endmodule\n"
+            )
+            p_rv = Path(tmp) / 'r59_v10.sv'
+            p_rv.write_text(r59_v10_src, encoding='utf-8', newline='\n')
+            rv_before = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R59', '--rule', 'V10', '--json', '--root', tmp, str(p_rv)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertEqual(len(rv_before['R59']), 1)
+            self.assertEqual(len(rv_before['V10']), 1)
+            proc_rv = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R59', '--apply', '--root', tmp, str(p_rv)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_rv.returncode, 0, proc_rv.stdout + proc_rv.stderr)
+            self.assertIn("                    ||  (a && b", p_rv.read_text(encoding='utf-8'))
+
+            # R29 enum member '=' alignment + fixer, and V12 vio_/ila_ board-only prefix check
+            r29_src = (
+                "// Author : FSK\n"
+                "module m (input logic i_clk);\n"
+                "//==================================================================================//\n"
+                "//    Types                                                                         //\n"
+                "//==================================================================================//\n"
+                "                typedef enum logic [1:0] {\n"
+                "                    ST_IDLE = 2'd0,\n"
+                "                    ST_SEND_DATA = 2'd1\n"
+                "                } state_t;\n"
+                "//==================================================================================//\n"
+                "//    Registers                                                                     //\n"
+                "//==================================================================================//\n"
+                "                logic                                               vio_bad_sig;\n"
+                "endmodule\n"
+            )
+            p_r29 = Path(tmp) / 'r29_v12.sv'
+            p_r29.write_text(r29_src, encoding='utf-8', newline='\n')
+            r29_before = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R29', '--rule', 'V12', '--json', '--root', tmp, str(p_r29)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            self.assertTrue(len(r29_before['R29']) >= 2)
+            self.assertEqual(len(r29_before['V12']), 1)
+            self.assertIn('vio_bad_sig', r29_before['V12'][0]['reason'])
+            proc_r29 = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R29', '--apply', '--root', tmp, str(p_r29)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_r29.returncode, 0, proc_r29.stdout + proc_r29.stderr)
+            r29_fixed = p_r29.read_text(encoding='utf-8')
+            self.assertIn("                    ST_IDLE         =   2'd0,\n", r29_fixed)
+            self.assertIn("                    ST_SEND_DATA    =   2'd1\n", r29_fixed)
+            self.assertIn("                }   state_t;\n", r29_fixed)
 
 
 if __name__ == '__main__':

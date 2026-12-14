@@ -17,8 +17,14 @@ if str(CHECK_DIR) not in sys.path:
 from fpga_rtl_format_common import candidates, changed_files, in_check_scope, module_roots, project_context, report_path, scan_root
 from fpga_rtl_format_cleanup_common import Source, inspect, load_fixers, load_rules
 
-# 先统一文件编码和行尾，再处理列和注释。
-ORDER = ("R61", "R02", "V16", "R03", "R06", "R34", "R59", "R63", "V5", "V15", "V25")
+# 先统一文件编码和行尾，再处理段落空行、记号留白、列对齐和注释。
+ORDER = (
+    "R61", "R02", "V16",
+    "R03", "R22", "R33",
+    "R23", "R24", "R26", "R27", "R28",
+    "R06", "R07", "R08", "R29", "R34", "R59",
+    "R63", "V15", "V25",
+)
 
 CODE_TOKEN = re.compile(
     r"\\[^\s]+|(?:[0-9][0-9_]*)?'[sS]?[bBoOdDhH][ \t]*[0-9a-fA-FxXzZ?_]+|"
@@ -75,7 +81,7 @@ def prepare(raw, path, rules, fixers, selected, *, project=None):
     before_gen, after_gen = confirmed(original, rules, "general"), confirmed(updated, rules, "general")
     if increased_gen := sorted((after_gen - before_gen).keys()):
         return raw, changed, "新增一般警告：" + "、".join(increased_gen)
-    if incomplete := [rid for rid in changed if after[rid] >= before[rid]]:
+    if incomplete := [rid for rid in changed if after[rid] > 0 and after[rid] >= before[rid]]:
         return raw, changed, "目标严重警告未减少：" + "、".join(incomplete)
     if unstable := [rid for rid in selected if after[rid] and fixers[rid].fix(new, path.suffix) != new]:
         return raw, changed, "重复整理仍会改动：" + "、".join(unstable)

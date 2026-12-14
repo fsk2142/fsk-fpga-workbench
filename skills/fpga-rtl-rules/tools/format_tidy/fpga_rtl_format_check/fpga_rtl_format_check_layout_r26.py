@@ -12,8 +12,14 @@ CATEGORY = "layout"
 COVERAGE = "partial"
 
 
+HASH_OPEN = re.compile(r"(?:\b[A-Za-z_]\w*|;)[ \t]+#([ \t]*)\(")
+
+
 def check(source):
     """读取共享源码视图并逐条报告。"""
+    for m in HASH_OPEN.finditer(source.code):
+        if m[1] != " ":
+            yield Finding(*m.span(1), "参数列表的 '#' 与 '(' 之间应留一个空格（采用 # ( 形式）。")
     for start,_,_,items in instance_lists(source):
         seen=set()
         for a,b in items:

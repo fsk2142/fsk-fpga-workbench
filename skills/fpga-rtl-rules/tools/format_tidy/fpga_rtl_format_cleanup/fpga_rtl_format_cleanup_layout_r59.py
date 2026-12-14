@@ -51,17 +51,18 @@ def _split_inline_colons(source, inline_colons):
         while ws_before > line_start and source.text[ws_before - 1] in (" ", "\t"):
             ws_before -= 1
 
+        sep = ":   "
         if source.text[tok_start + 1:line_end_no_eol].strip() == "":
             next_row = row + 1
             if next_row < len(source.lines) and source.code_lines[next_row].strip() != "":
                 next_line = source.lines[next_row]
                 next_start = source.starts[next_row] + (len(next_line) - len(next_line.lstrip(" \t")))
-                edits.append((ws_before, next_start, eol + " " * expected_col + ": "))
+                edits.append((ws_before, next_start, eol + " " * expected_col + sep))
         elif source.code[tok_start + 1:line_end_no_eol].strip() != "":
             ws_after = tok_start + 1
             while ws_after < line_end_no_eol and source.text[ws_after] in (" ", "\t"):
                 ws_after += 1
-            edits.append((ws_before, ws_after, eol + " " * expected_col + ": "))
+            edits.append((ws_before, ws_after, eol + " " * expected_col + sep))
     return edits
 
 
@@ -90,13 +91,23 @@ def fix(raw, ext=".sv"):
     bases = {}
     exact = {}
     inline_questions = []
-    for row, expected in targets(source, None, None, bases, exact, inline_questions).items():
+    op_rhs_gaps = []
+    lead_gaps = []
+    for row, expected in targets(
+        source, None, None, bases, exact, inline_questions, None, op_rhs_gaps, lead_gaps
+    ).items():
         expected = exact.get(row, bases.get(row, expected))
         code = source.code_lines[row]
         prefix = re.match(r"[ \t]*", source.lines[row])[0]
         if code.startswith(prefix) and code[len(prefix):].strip() and not code[len(prefix)].isspace():
             start = source.starts[row]
-            edits.append((start, start + len(prefix), " " * expected))
+            if prefix != " " * expected:
+                edits.append((start, start + len(prefix), " " * expected))
+    for _row, op_end, rhs_start, op_end_col, _actual_rhs_col, target_rhs in op_rhs_gaps:
+        edits.append((op_end, rhs_start, " " * (target_rhs - op_end_col)))
+    for _row, tok_start, expr_start, op_str, expected, _actual_expr_col, target_expr_col in lead_gaps:
+        op_len = len(op_str)
+        edits.append((tok_start + op_len, expr_start, " " * (target_expr_col - expected - op_len)))
     if edits:
         source = Source(apply_edits(source, edits), ext)
     inline_questions = []

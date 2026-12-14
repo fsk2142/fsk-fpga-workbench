@@ -22,7 +22,7 @@
 module rtl_axis_datapath_template # (
 // CFG: 数据位宽定义（单位：位）
 // 位宽单位为比特，合法值为正整数。
-                parameter   integer                                 DATA_W = 32
+                parameter   integer                                 DATA_W  =   32
     ) (
 // RST: 时钟与异步低有效复位
 // 在时钟正沿采样同步低有效复位。
@@ -68,10 +68,10 @@ module rtl_axis_datapath_template # (
 //==================================================================================//
 // IO: AXI-Stream 控制输出连接
 // 下游可接收或当前为空时允许装入，复位期间禁止接收输入。
-assign s_axis_tready    = i_rst_n && (!valid_r || m_axis_tready);
-assign m_axis_tvalid    = valid_r;
-assign m_axis_tdata     = data_d;
-assign m_axis_tlast     = last_d;
+assign s_axis_tready    =   i_rst_n && (!valid_r || m_axis_tready);
+assign m_axis_tvalid    =   valid_r;
+assign m_axis_tdata     =   data_d;
+assign m_axis_tlast     =   last_d;
 
 //==================================================================================//
 //    Sequential Logic                                                              //

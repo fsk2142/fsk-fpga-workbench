@@ -30,7 +30,7 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 | 范围、例外或检查报告有歧义 | [范围与结果约定](references/scope-and-results.md) |
 | 硬性/建议分级与防错红线 | [rtl-guardrails.md](../../rules/rtl-guardrails.md)（完整插件仓有效；工程复制安装模式请直接看 [naming.md](references/rules/naming.md) 与 [rtl-review.md](references/rtl-review.md)） |
 
-新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（40 条排版、骨架与注释结构）与 `habits`（19 条编写习惯、命名、标签词表与防错）两项自动门禁（均已接入 `fsk_wb.py doctor` 与编辑后 hook）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
+新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（54 条排版、骨架与注释结构）与 `habits`（24 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor` 与编辑后 hook）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
 
 ```text
 python -B "<skill>/scripts/fsk_wb.py" check --profile core --json --root "<project>" "<edited-rtl-file>"

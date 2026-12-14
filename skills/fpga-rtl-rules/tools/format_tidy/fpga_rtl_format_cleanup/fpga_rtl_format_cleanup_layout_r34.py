@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """用途：将 R34 判定的 case 项分隔符与同行语句对齐到四空格制表位。"""
 
-from fpga_rtl_format_check_layout_r34 import targets
+from fpga_rtl_format_check_layout_r34 import case_assign_targets, targets
 from fpga_rtl_format_cleanup_common import Source, apply_edits
 
 
@@ -43,4 +43,19 @@ def fix(raw, ext=".sv"):
             if sep_col != target_sep:
                 edits.append((line_start + ws_before, line_start + sep_idx + 1, " " * (target_sep - lhs_len) + ","))
 
-    return apply_edits(source, edits) if edits else raw
+    if edits:
+        source = Source(apply_edits(source, edits), ext)
+
+    assign_edits = []
+    for row, lhs_end_idx, op_idx, op_end_idx, rhs_idx, op_text, cur_lhs_end, cur_op_col, cur_rhs_col, has_rhs, target_eq, target_rhs in case_assign_targets(source):
+        line_start = source.starts[row]
+        if has_rhs:
+            if cur_op_col != target_eq or cur_rhs_col != target_rhs:
+                gap_before = " " * max(1, target_eq - cur_lhs_end)
+                gap_after = " " * max(1, target_rhs - target_eq - len(op_text))
+                assign_edits.append((line_start + lhs_end_idx, line_start + rhs_idx, gap_before + op_text + gap_after))
+        elif cur_op_col != target_eq:
+            gap_before = " " * max(1, target_eq - cur_lhs_end)
+            assign_edits.append((line_start + lhs_end_idx, line_start + op_end_idx, gap_before + op_text))
+
+    return apply_edits(source, assign_edits) if assign_edits else source.raw

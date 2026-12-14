@@ -238,7 +238,7 @@ class WorkbenchHardeningTests(unittest.TestCase):
                 m2_sv.replace(
                     "// CFG: 数据位宽",
                     "// CFG: 时钟频率\n"
-                    "                parameter   integer                                 CLK_FREQ_HZ = 125_000_000,\n\n"
+                    "                parameter   integer                                 CLK_FREQ_HZ =   125_000_000,\n\n"
                     "// CFG: 数据位宽",
                 ),
                 encoding="utf-8", newline="\n",

@@ -12,8 +12,9 @@ CATEGORY = "placement"
 COVERAGE = "partial"
 
 
-def check(source):
-    """比较相邻且有代码的同级副标题/标签组及相邻过程块。"""
+def r33_targets(source):
+    """返回需要调整为单一空行的 (前代码行, 目标行, 原因) 列表。"""
+    targets = []
     flagged = set()
     headings = [row for row, text, _ in standalone_comments(source) if is_tag_heading(text)]
     boundaries = sorted({i for row, _ in source.boxes for i in range(row - 1, row + 2)}
@@ -34,7 +35,7 @@ def check(source):
             last -= 1
         if last > start and last != middle - 2 and re.search(r";\s*$|\bend\s*$", source.code_lines[last]):
             flagged.add(middle)
-            yield source.line(middle, "相邻同级功能组之间应留一个空行。")
+            targets.append((last, middle, "相邻同级功能组之间应留一个空行。"))
 
     blk_rows = list(blocks(source))
     for prev_blk, next_blk in zip(blk_rows, blk_rows[1:]):
@@ -48,7 +49,14 @@ def check(source):
             r";\s*$|\bend(?:generate|function|task)?\s*$", source.code_lines[anchor - 1]
         ):
             flagged.add(anchor)
-            yield source.line(anchor, "相邻过程块之间应留一个空行。")
+            targets.append((anchor - 1, anchor, "相邻过程块之间应留一个空行。"))
+    return targets
+
+
+def check(source):
+    """比较相邻且有代码的同级副标题/标签组及相邻过程块。"""
+    for _, target_row, reason in r33_targets(source):
+        yield source.line(target_row, reason)
 
 
 if __name__ == "__main__":

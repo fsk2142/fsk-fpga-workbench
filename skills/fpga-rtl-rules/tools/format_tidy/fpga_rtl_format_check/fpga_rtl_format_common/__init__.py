@@ -29,10 +29,13 @@ COMMENT_TAGS = frozenset({
 BLOCKING_COMMENT_TAGS = frozenset({"TODO", "FIXME", "NEC", "HACK", "TEMP", "DEBUG", "XXX"})
 COMMENT_TAG_RE = re.compile(r"^//[ \t]*([A-Z]{2,10}): (\S.*)$")
 CORE_RULES = tuple(
-    "R01 R02 R03 R04 R05 R06 R07 R08 R22 R23 R24 R25 R26 R27 R28 R32 R33 R34 R46 R52 R59 R61 R62 R63 "
-    "V1 V2 V3 V5 V6 V7 V10 V10b V15 V16 N1 N2 N3 N4 N5 N6".split()
+    "R01 R02 R03 R04 R05 R06 R07 R08 R19 R22 R23 R24 R25 R26 R27 R28 R29 R30 R32 R33 R34 "
+    "R41 R43 R44 R46 R48 R49 R51 R52 R53 R59 R60 R61 R62 R63 "
+    "V1 V2 V3 V5 V6 V7 V10 V10b V13 V15 V16 V18 V25 N1 N2 N3 N4 N5 N6".split()
 )
-HABITS_RULES = tuple("P1 V9 V14 V17 V20 V21 V22 V23 V24 V26 R09 R15 R16 R18 R57 R65 F1 F2 O02".split())
+HABITS_RULES = tuple(
+    "P1 V9 V12 V14 V17 V20 V21 V22 V23 V24 V26 V27 V28 R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
+)
 WAIVABLE_RULES = frozenset(HABITS_RULES)
 EXCLUDED = {".git", ".xil", ".tmp", "build", "ip", "sim", "verif", "selftest", "tools", "sch",
             "logs", "reports", "archive", "_bak", "_baseline", "_scratch", "work", ".format-tidy",

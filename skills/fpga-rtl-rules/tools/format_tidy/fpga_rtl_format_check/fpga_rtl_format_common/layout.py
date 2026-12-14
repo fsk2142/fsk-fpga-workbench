@@ -27,8 +27,8 @@ BLOCK = re.compile(r"^[ \t]*(?:always(?:_ff|_comb|_latch)?|function|task)\b")
 # The opening in an always @(*) event control is not an attribute.
 ATTRIBUTE_INSTANCE = re.compile(r"\(\*(?!\s*\))(?:(?!\(\*|\*\)).)*\*\)", re.S)
 NONSPACE = re.compile(r"\S")
-SIGNAL_TYPES = frozenset("logic wire reg bit tri tri0 tri1 uwire wand wor".split())
-ATTRIBUTE_SIGNAL_TYPES = SIGNAL_TYPES | frozenset("triand trior trireg integer int byte shortint longint time".split())
+SIGNAL_TYPES = frozenset("logic wire reg bit tri tri0 tri1 uwire wand wor integer int byte shortint longint time".split())
+ATTRIBUTE_SIGNAL_TYPES = SIGNAL_TYPES | frozenset("triand trior trireg".split())
 
 
 def attribute_spans(source):
@@ -380,7 +380,11 @@ def indentation(source, module_rows=None, *, attributed_declarations=None):
         expected = 4 * (sum(item not in uncounted for item in stack) - int(header_close))
         if "module_type}" in stack:
             expected += 12
-        custom_signal = key in local_types and bool(re.match(r"\w+\s+(?:\[[^\]]+\]\s*)*\w+\s*(?:\[|=|;|,)", statement))
+        first_tok = statement.split(None, 1)[0] if statement.strip() else ""
+        custom_signal = (
+            (key in local_types or key.endswith("_t") or "::" in first_tok)
+            and bool(re.match(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)?\s+(?:\[[^\]]+\]\s*)*[A-Za-z_]\w*\s*(?:\[|=|;|,)", statement))
+        )
         attributes = attached_attributes.get(i, ())
         signal = key in SIGNAL_TYPES or custom_signal or (attributes and key in ATTRIBUTE_SIGNAL_TYPES)
         module_signal_attribute = attributes and (module_direct or interface_direct) and signal

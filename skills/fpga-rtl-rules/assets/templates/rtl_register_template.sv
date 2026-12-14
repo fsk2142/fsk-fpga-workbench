@@ -21,7 +21,7 @@
 module rtl_register_template # (
 // CFG: 数据位宽参数（单位：位）
 // 数据位宽的单位为比特，合法值为正整数。
-                parameter   integer                                 DATA_W = 32
+                parameter   integer                                 DATA_W  =   32
     ) (
 // RST: 时钟与异步低有效复位
 // 使用同步低有效复位，复位在时钟正沿采样。
@@ -57,7 +57,7 @@ module rtl_register_template # (
 //==================================================================================//
 // IO: 输出端口直连
 // 将已寄存的数据连接到输出端口。
-assign o_data = data_d;
+assign o_data   =   data_d;
 
 //==================================================================================//
 //    Sequential Logic                                                              //

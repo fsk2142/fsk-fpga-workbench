@@ -17,7 +17,8 @@ LIMIT = 128
 CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")
 STRUCTURE = re.compile(
     r"//\s*(?:[=-]{2,}|\d+[.)]\s|[-*]\s|(?:synthesis|synopsys|verilator|pragma|"
-    r"cadence|altera|xilinx|vivado|lint|translate_(?:off|on))\b|fmt\s*:\s*ignore\b|[A-Z][A-Z0-9_]*\s*:)",
+    r"cadence|altera|xilinx|vivado|lint|translate_(?:off|on))\b|"
+    r"WAIVE\s*\[[^\]]*\]\s*:|fmt\s*:\s*ignore\b|[A-Z][A-Z0-9_]*\s*:)",
     re.I,
 )
 
