@@ -25,12 +25,8 @@ def _clause_bounds(code, match_start, match_end):
         ch = prefix[idx]
         if ch in ")]}":
             depth += 1
-        elif ch in "([{":
-            if depth > 0:
-                depth -= 1
-            else:
-                starts.append(idx + 1)
-                break
+        elif ch in "([{" and depth > 0:
+            depth -= 1
         elif ch == "," and depth == 0:
             starts.append(idx + 1)
             break

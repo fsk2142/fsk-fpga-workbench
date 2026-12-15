@@ -1312,6 +1312,22 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertEqual(proc_cmt.returncode, 0, proc_cmt.stdout + proc_cmt.stderr)
             self.assertNotIn('V15', proc_cmt.stdout + proc_cmt.stderr)
 
+            # Positive path: short code + long trailing comment (>128 raw, <=128 code) MUST still be aligned
+            src_r08_pos = (
+                "// Author : FSK\n"
+                "module m;\n"
+                "assign o_short = x; // " + ("c" * 120) + "\n"
+                "endmodule\n"
+            )
+            p_r08_pos = Path(tmp) / 'r08_pos.sv'
+            p_r08_pos.write_text(src_r08_pos, encoding='utf-8', newline='\n')
+            proc_pos = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_r08_pos)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_pos.returncode, 0, proc_pos.stdout + proc_pos.stderr)
+            self.assertIn("assign o_short  =   x; // ", p_r08_pos.read_text(encoding='utf-8'))
+
             src_v_edge = (
                 "// Author : FSK\n"
                 "module m # (\n"
@@ -1320,6 +1336,8 @@ class TemplateRulesTests(unittest.TestCase):
                 ") (\n"
                 "    input       logic   [(N > 1) ? 1 : 0]                           i_a\n"
                 ");\n"
+                "                localparam  int                                     W1  =   (N > 1) ? 1 : ($clog2(N));\n"
+                "                localparam  int                                     W2  =   (N > 1) ? 1 : int'($clog2(N));\n"
                 "                logic   [3:0]a_meta;\n"
                 "                pkg::state_t                                        st_meta;\n"
                 "endmodule\n"
