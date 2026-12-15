@@ -36,9 +36,9 @@ def fix(raw, ext=".sv"):
         if edit is None:
             continue
         row = source.point(eq_pos)["line"] - 1
-        orig_len = len(source.lines[row].rstrip("\r\n").expandtabs(4))
+        code_len = len(source.code_lines[row].rstrip("\r\n").rstrip(" \t").expandtabs(4))
         old_len = len(source.text[edit[0]:edit[1]].expandtabs(4))
-        if orig_len <= 128 and orig_len + (len(edit[2]) - old_len) > 128:
+        if code_len + (len(edit[2]) - old_len) > 128:
             continue
         edits.append(edit)
 

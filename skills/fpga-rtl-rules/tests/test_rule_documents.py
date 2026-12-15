@@ -69,8 +69,11 @@ class RuleDocumentTests(unittest.TestCase):
         topics_text = (ROOT / 'references/topics.md').read_text(encoding='utf-8')
         seen_files = set()
         for fname, id_str in re.findall(r"^\|\s*\[[^\]]+\]\(rules/([^)]+\.md)\)\s*\|\s*([^|]+)\|$", topics_text, re.M):
+            self.assertIn(fname, file_headings, f"topics.md links unknown rule doc {fname}")
             seen_files.add(fname)
-            self.assertEqual(set(id_str.split()), file_headings[fname], f"topics.md mismatch for {fname}")
+            ids = id_str.split()
+            self.assertEqual(len(ids), len(set(ids)), f"duplicate rule IDs in topics.md for {fname}")
+            self.assertEqual(set(ids), file_headings[fname], f"topics.md mismatch for {fname}")
         self.assertEqual(seen_files, set(file_headings.keys()))
 
 

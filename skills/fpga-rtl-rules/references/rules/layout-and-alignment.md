@@ -33,7 +33,7 @@
 方向第 5 列、类型第 17 列、前置位宽第 25 列、信号/参数名第 69 列；标量也保持名称列。SystemVerilog 显式端口种类与类型组合时，例如 `var T`，组合从第 17 列起。字段放不下时顺延到可留分隔的四空格列位，不能盲增一层。`logic signed` 的位宽可顺延第 33 列。函数形参不套模块绝对列。
 
 - Verilog-2001 ANSI 端口将显式 `wire`/`reg` 放第 17 列；按项目编译设置可省略 net 类型的输入留空此列，现有 `default_nettype none` 模板使用显式 `wire`。位宽和名称仍取第 25/69 列。无显式数据类型的 `localparam` 若有前置位宽，按第 25 列目标顺延。模块直属 `localparam` 从第 17 列起且占到第 26 列，因此后接位宽最早在第 29 列；名称仍以第 69 列为基准。
-- SystemVerilog 模块在 `` `default_nettype none `` 下推荐统一写 `input wire` 与 `output logic`（接口/自定义类型端口用 `if_name.modport` 或 `var T`）。SystemVerilog ANSI 接口端口的 `if_name.modport` 整体从第 5 列起，端口名以第 69 列为基准；普通方向列与类型列适用于带方向的离散端口。`parameter type` 中 `parameter` 从第 17 列起，`type` 放在下一可用网格列即第 29 列，参数名仍以第 69 列为基准。模块直属声明的类型、前置位宽与名称列独立于上方属性的长度；声明含初始化表达式时沿用同样列位。
+- SystemVerilog 模块在 `` `default_nettype none `` 下推荐统一写 `input wire` 与 `output logic`（接口/自定义类型端口用 `if_name.modport` 或 `var T`）。SystemVerilog ANSI 接口端口的 `if_name.modport` 整体从第 5 列起，端口名以第 69 列为基准；普通方向列与类型列适用于带方向的离散端口。`parameter type` 中 `parameter` 从第 17 列起，`type` 放在下一可用网格列即第 29 列，参数名仍以第 69 列为基准。模块直属声明的类型、前置位宽与名称列独立于上方属性的长度；若属性与声明写在同一行（如 `(* ASYNC_REG = "TRUE" *)` 同行标注），类型、位宽与名称遵循“4 空格网格 + 逐项靠右”规则；声明含初始化表达式时沿用同样列位。
 
 列位示例以及语法适用边界见[方言片段](../../assets/snippets/dialect-examples.md)。
 

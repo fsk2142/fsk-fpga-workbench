@@ -11,9 +11,9 @@ CATEGORY = "construct"
 COVERAGE = "partial"
 
 DECL_HEAD = re.compile(
-    r"^\s*(?:\(\*[^*]*\*\)\s*)*(?:logic|reg|bit|[A-Za-z_]\w*_t)\b"
+    r"^\s*(?:\(\*[^*]*\*\)\s*)*(?:logic|reg|bit|(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*_t)\b"
     r"(?:\s+(?:signed|unsigned)\b)*"
-    r"(?:\s*\[[^\]]*\])*\s+"
+    r"(?:(?:\s*\[[^\]]*\])+\s*|\s+)"
 )
 SYNC_NAME = re.compile(r"^([A-Za-z_]\w*_(?:meta|sync)(?:_ff)?[0-9]*)\b")
 ASYNC_ATTR = re.compile(r"\(\*[\s\S]*?\bASYNC_REG\s*=\s*\"TRUE\"[\s\S]*?\*\)", re.I)

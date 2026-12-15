@@ -22,7 +22,7 @@ interface sample_if;
 //==================================================================================//
 //    Signals                                                                       //
 //==================================================================================//
-//---- 采样握手 ----
+// IO: 采样握手
 // 消费端可接收时应答供给端的有效请求。
                 logic                                               valid;
                 logic                                               ready;
@@ -30,7 +30,7 @@ interface sample_if;
 //==================================================================================//
 //    Modports                                                                      //
 //==================================================================================//
-//---- 端点角色 ----
+// IO: 端点角色
 // 供给端驱动有效，消费端驱动就绪。
                 modport source (
                     output valid,
@@ -101,7 +101,7 @@ module sample_pipe
 
 // DATA: 采样直通
 // 数据类型由参数绑定。
-assign o_sample     =   i_sample;
+assign o_sample =   i_sample;
 endmodule
 ```
 
@@ -118,7 +118,7 @@ endmodule
                     ST_DONE =   2'd2
                 }   state_t;
 
-//---- 帧头布局 ----
+// PROTO: 帧头布局
 // 共 24 位，从 MSB 到 LSB 依次为地址 16 位和长度 8 位。
                 typedef struct  packed  {
                     logic   [15:0]                                  addr;
@@ -127,7 +127,7 @@ endmodule
 ```
 
 ```systemverilog
-//---- 帧头打包 ----
+// PROTO: 帧头打包
 // 复位值按各字段的位宽填零；业务值按字段名组装。
 always_ff @( posedge i_clk ) begin
     if (!i_rst_n) begin
@@ -146,16 +146,16 @@ end
 下面演示 SV 语法。流式拼接将 `32'h11223344` 变成 `32'h44332211`；可移植综合使用等价的 `{i_word[7:0], i_word[15:8], i_word[23:16], i_word[31:24]}`。范围匹配处改用显式比较时也要核对未知值的行为。[Vivado UG901 构造支持表](https://docs.amd.com/r/en-US/ug901-vivado-synthesis/SystemVerilog-Constructs)。
 
 ```systemverilog
-//---- 字节反序 ----
+// DATA: 字节反序
 // 将四个字节按相反次序拼接，每字节内的位序不变。
-assign o_word = {<<8{i_word}};
+assign o_word   =   {<<8{i_word}};
 
-//---- 值区间匹配 ----
+// CTRL: 值区间匹配
 // 仅接受低半字节中从 2 到 7 的编码。
 always_comb begin
     case (i_code) inside
-        [4'd2:4'd7] : o_in_range = 1'b1;
-        default     : o_in_range = 1'b0;
+        [4'd2:4'd7] :   o_in_range  =   1'b1;
+        default     :   o_in_range  =   1'b0;
     endcase
 end
 ```
@@ -163,12 +163,12 @@ end
 在互斥的定宽编码表中使用 `unique case` 时，按具体契约验证列出的编码、未使用编码和默认路径。若端口接常量，用定宽实参，例如 4 位输入写 `.i_code ( 4'b0000 )`。
 
 ```systemverilog
-//---- 模式译码 ----
+// CTRL: 模式译码
 // 只允许两个已定义模式，其余编码禁用。
 always_comb begin
     unique case (i_mode)
-        2'd1, 2'd2 : o_enable = 1'b1;
-        default    : o_enable = 1'b0;
+        2'd1, 2'd2  :   o_enable    =   1'b1;
+        default     :   o_enable    =   1'b0;
     endcase
 end
 ```
@@ -176,7 +176,7 @@ end
 ## 函数、循环索引与生成区
 
 ```systemverilog
-//---- 字节奇偶校验 ----
+// DATA: 字节奇偶校验
 // 对输入的八位数据计算异或归约。
 function automatic logic byte_parity(input logic [7:0] data);
                 logic                                               parity;
@@ -192,7 +192,7 @@ endfunction
 Verilog-2001 的过程索引在具名块内声明，赋初值留在 `for` 头。
 
 ```verilog
-//---- 字节奇偶校验 ----
+// DATA: 字节奇偶校验
 // 组合计算输入八位数据的异或归约。
 always @* begin : calc_parity
     integer i;
@@ -209,14 +209,14 @@ end
 下列模块体片段适用于 SV 与 Verilog-2001。通道索引用于生成展开，`LANES` 是正整数参数。
 
 ```verilog
-//---- 通道反相 ----
+// DATA: 通道反相
 // 每个生成通道只驱动对应的输出位。
 genvar i;
 generate
     for (i = 0; i < LANES; i = i + 1) begin : g_lane
-        //---- 单通道连接 ----
+        // DATA: 单通道连接
         // 反相之后连接同一通道的输出位。
-        assign o_lane[i] = ~i_lane[i];
+        assign o_lane[i]    =   ~i_lane[i];
     end
 endgenerate
 ```
@@ -229,7 +229,7 @@ endgenerate
 `ifndef SAMPLE_MATH_VH
 `define SAMPLE_MATH_VH
 
-//---- 饱和上限 ----
+// DATA: 饱和上限
 // 对无副作用且类型兼容的表达式取较小值。
 `define SAMPLE_LIMIT(value, limit)    \
     (((value) > (limit))              \
@@ -243,20 +243,20 @@ endgenerate
 `wire`/`reg` 的类型列优先保留，`localparam` 的位宽根据关键字长度顺延到第 29 列。以下分别展示 ANSI 端口表、Local Parameters 和 Registers 的片段。存储数组需要匹配目标器件的推断模板；`ram_style` 从第 17 列独立成行并紧邻存储声明。
 
 ```verilog
-//---- 数据端口 ----
+// IO: 数据端口
 // 输入与输出分别提供八位数据。
     input       wire    [7:0]                                       i_data,
     output      reg     [7:0]                                       o_data
 ```
 
 ```verilog
-//---- 空闲数据 ----
+// CFG: 空闲数据
 // 空闲输出字节为零。
-                localparam  [7:0]                                   IDLE_DATA = 8'h00;
+                localparam  [7:0]                                   IDLE_DATA   =   8'h00;
 ```
 
 ```verilog
-//---- 存储阵列 ----
+// MEM: 存储阵列
 // 每个地址存放一字，地址从零到深度减一。
                 (* ram_style = "block" *)
                 reg     [DATA_W-1:0]                                mem [0:DEPTH-1];

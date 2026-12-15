@@ -16,7 +16,7 @@ CLAUSE_START = re.compile(r";|\b(?:localparam|parameter|input|output|inout)\b")
 
 
 def _clause_bounds(code, match_start, match_end):
-    """定位当前声明/端口子句边界，按 `;`、声明关键字及顶层 `,` 切分。"""
+    """定位当前声明/端口子句边界，按 `;`、声明关键字、同层 `,` 及外层括号边界切分。"""
     window_start = max(0, match_start - 300)
     prefix = code[window_start:match_start]
     starts = [m.start() for m in CLAUSE_START.finditer(prefix)]
@@ -25,8 +25,12 @@ def _clause_bounds(code, match_start, match_end):
         ch = prefix[idx]
         if ch in ")]}":
             depth += 1
-        elif ch in "([{" and depth > 0:
-            depth -= 1
+        elif ch in "([{":
+            if depth > 0:
+                depth -= 1
+            else:
+                starts.append(idx + 1)
+                break
         elif ch == "," and depth == 0:
             starts.append(idx + 1)
             break
@@ -39,8 +43,12 @@ def _clause_bounds(code, match_start, match_end):
         ch = code[idx]
         if ch in "([{":
             depth += 1
-        elif ch in ")]}" and depth > 0:
-            depth -= 1
+        elif ch in ")]}":
+            if depth > 0:
+                depth -= 1
+            else:
+                clause_end = idx
+                break
         elif ch == ";" or (ch == "," and depth == 0):
             clause_end = idx
             break

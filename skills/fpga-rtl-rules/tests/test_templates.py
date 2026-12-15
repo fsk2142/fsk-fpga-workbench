@@ -1298,6 +1298,43 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertIn('b_sync', v27_msgs)
             self.assertEqual(len(out_v['V28']), 1)
 
+            # 4. Round-2 P2/P3 edge cases:
+            #    (a) R08 guard uses code width (ignores trailing comment)
+            #    (b) V28 param-list $clog2(N) does not leak into single-port guard
+            #    (c) V27 compact dim `logic [3:0]a_meta;` and scoped `pkg::state_t st_meta;`
+            src_r08_cmt = f"// Author : FSK\nmodule m;\nassign {long_lhs} = x; // trailing comment pushes raw > 128\nendmodule\n"
+            p_r08_cmt = Path(tmp) / 'r08_cmt.sv'
+            p_r08_cmt.write_text(src_r08_cmt, encoding='utf-8', newline='\n')
+            proc_cmt = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--dry-run', '--root', tmp, str(p_r08_cmt)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_cmt.returncode, 0, proc_cmt.stdout + proc_cmt.stderr)
+            self.assertNotIn('V15', proc_cmt.stdout + proc_cmt.stderr)
+
+            src_v_edge = (
+                "// Author : FSK\n"
+                "module m # (\n"
+                "                parameter   int                                     N   =   8,\n"
+                "                parameter   int                                     W   =   $clog2(N)\n"
+                ") (\n"
+                "    input       logic   [(N > 1) ? 1 : 0]                           i_a\n"
+                ");\n"
+                "                logic   [3:0]a_meta;\n"
+                "                pkg::state_t                                        st_meta;\n"
+                "endmodule\n"
+            )
+            p_ve = Path(tmp) / 'v_edge.sv'
+            p_ve.write_text(src_v_edge, encoding='utf-8', newline='\n')
+            out_ve = {r['rule_id']: r['findings'] for r in json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'V27', '--rule', 'V28', '--json', '--root', tmp, str(p_ve)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)['files'][0]['rules']}
+            ve_v27 = ' '.join(f['reason'] for f in out_ve['V27'])
+            self.assertIn('a_meta', ve_v27)
+            self.assertIn('st_meta', ve_v27)
+            self.assertEqual(len(out_ve['V28']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
