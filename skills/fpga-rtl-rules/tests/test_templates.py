@@ -1313,10 +1313,11 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertNotIn('V15', proc_cmt.stdout + proc_cmt.stderr)
 
             # Positive path: short code + long trailing comment (>128 raw, <=128 code) MUST still be aligned
+            long_cmt = "c" * 120
             src_r08_pos = (
                 "// Author : FSK\n"
                 "module m;\n"
-                "assign o_short = x; // " + ("c" * 120) + "\n"
+                f"assign o_short = x; // {long_cmt}\n"
                 "endmodule\n"
             )
             p_r08_pos = Path(tmp) / 'r08_pos.sv'
@@ -1326,7 +1327,33 @@ class TemplateRulesTests(unittest.TestCase):
                 capture_output=True, text=True, encoding='utf-8',
             )
             self.assertEqual(proc_pos.returncode, 0, proc_pos.stdout + proc_pos.stderr)
-            self.assertIn("assign o_short  =   x; // ", p_r08_pos.read_text(encoding='utf-8'))
+            self.assertIn(f"assign o_short  =   x; // {long_cmt}\n", p_r08_pos.read_text(encoding='utf-8'))
+            chk_pos = json.loads(subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--rule', 'R08', '--json', '--root', tmp, str(p_r08_pos)],
+                capture_output=True, text=True, encoding='utf-8',
+            ).stdout)
+            self.assertEqual(chk_pos['files'][0]['rules'][0]['findings'], [])
+
+            # Discriminating R08 cases: (1) tab before '=' at 128-col boundary skipped; (2) already >128 line narrowed
+            src_r08_tab = f"// Author : FSK\nmodule m;\nassign acd\t= {'x' * 113};\nendmodule\n"
+            p_r08_tab = Path(tmp) / 'r08_tab.sv'
+            p_r08_tab.write_text(src_r08_tab, encoding='utf-8', newline='\n')
+            proc_tab = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--dry-run', '--root', tmp, str(p_r08_tab)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_tab.returncode, 0, proc_tab.stdout + proc_tab.stderr)
+            self.assertNotIn('V15', proc_tab.stdout + proc_tab.stderr)
+
+            src_r08_narrow = f"// Author : FSK\nmodule m;\nassign o_{'b' * 119}        = x;\nendmodule\n"
+            p_r08_narrow = Path(tmp) / 'r08_narrow.sv'
+            p_r08_narrow.write_text(src_r08_narrow, encoding='utf-8', newline='\n')
+            proc_narrow = subprocess.run(
+                [sys.executable, '-B', str(cli), 'tidy', '--rule', 'R08', '--apply', '--root', tmp, str(p_r08_narrow)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(proc_narrow.returncode, 0, proc_narrow.stdout + proc_narrow.stderr)
+            self.assertIn(f"assign o_{'b' * 119}    =   x;\n", p_r08_narrow.read_text(encoding='utf-8'))
 
             src_v_edge = (
                 "// Author : FSK\n"
@@ -1340,6 +1367,7 @@ class TemplateRulesTests(unittest.TestCase):
                 "                localparam  int                                     W2  =   (N > 1) ? 1 : int'($clog2(N));\n"
                 "                logic   [3:0]a_meta;\n"
                 "                pkg::state_t                                        st_meta;\n"
+                "sub #(.N(N), .W((N > 1) ? 1 : 0)) u_sub (.a($clog2(N)));\n"
                 "endmodule\n"
             )
             p_ve = Path(tmp) / 'v_edge.sv'
@@ -1351,7 +1379,7 @@ class TemplateRulesTests(unittest.TestCase):
             ve_v27 = ' '.join(f['reason'] for f in out_ve['V27'])
             self.assertIn('a_meta', ve_v27)
             self.assertIn('st_meta', ve_v27)
-            self.assertEqual(len(out_ve['V28']), 1)
+            self.assertEqual(len(out_ve['V28']), 2)
 
 
 if __name__ == '__main__':

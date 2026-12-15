@@ -15,8 +15,22 @@ PLUS_CONST = re.compile(r"\s*\+\s*[1-9]\d*\b")
 CLAUSE_START = re.compile(r";|\b(?:localparam|parameter|input|output|inout)\b")
 
 
+def _is_expr_continuation(prefix, open_idx):
+    """判断深度 0 的左括号前是否属于同一表达式续写（如 `:`、`=`、运算符或类型转换 `int'(`）。"""
+    j = open_idx - 1
+    while j >= 0 and prefix[j] in " \t\r\n":
+        j -= 1
+    if j >= 0 and prefix[open_idx] == "(" and prefix[j] == "'":
+        j -= 1
+        while j >= 0 and (prefix[j].isalnum() or prefix[j] in "_$:"):
+            j -= 1
+        while j >= 0 and prefix[j] in " \t\r\n":
+            j -= 1
+    return j >= 0 and prefix[j] in "?:=+-*/%&|^~!<>,([{"
+
+
 def _clause_bounds(code, match_start, match_end):
-    """定位当前声明/端口子句边界，按 `;`、声明关键字、同层 `,` 及外层括号边界切分。"""
+    """定位当前声明/端口子句边界：前向遇 `;`/同层 `,`/未配对右括号截断，后向遇 `;`/声明关键字/同层 `,`/非表达式续写的未配对左括号截断。"""
     window_start = max(0, match_start - 300)
     prefix = code[window_start:match_start]
     starts = [m.start() for m in CLAUSE_START.finditer(prefix)]
@@ -25,8 +39,12 @@ def _clause_bounds(code, match_start, match_end):
         ch = prefix[idx]
         if ch in ")]}":
             depth += 1
-        elif ch in "([{" and depth > 0:
-            depth -= 1
+        elif ch in "([{":
+            if depth > 0:
+                depth -= 1
+            elif not _is_expr_continuation(prefix, idx):
+                starts.append(idx + 1)
+                break
         elif ch == "," and depth == 0:
             starts.append(idx + 1)
             break

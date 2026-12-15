@@ -43,7 +43,7 @@ def fix(raw, ext=".sv"):
         rel_e = edit[1] - base
         new_code_line = code_line[:rel_s] + edit[2] + code_line[rel_e:]
         new_len = len(new_code_line.rstrip(" \t").expandtabs(4))
-        if new_len > 128 and (new_len > code_len or code_len <= 128):
+        if new_len > 128 and new_len > code_len:
             continue
         edits.append(edit)
 
