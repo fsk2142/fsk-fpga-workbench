@@ -20,7 +20,17 @@
     "./icon": "./assets/logo.png",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["cordis.patch.yml", "assets/logo.png", "locale", "skills", "rules"],
+  "files": [
+    "cordis.patch.yml",
+    "assets/logo.png",
+    "locale",
+    "skills",
+    "rules",
+    "!**/__pycache__/**",
+    "!**/*.py[cod]",
+    "!**/.format-tidy/**",
+    "!**/.pytest_cache/**"
+  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -29,7 +29,7 @@ Antigravity 在 `write_to_file`、`replace_file_content`、`multi_replace_file_c
 
 ### DeepSeek Harness 原生插件
 
-在桌面端打开「插件」→「添加插件」，输入 `https://github.com/fsk2142/fsk-fpga-workbench.git`，或选择通过 `npm pack` 生成的本地 `.tgz`。安装后在「已安装」中确认 `fsk fpga workbench` 已启用。组合包注册五个 Workbench Skill，声明兼容 `dsh >=0.1.7-rc.1 <0.4.0-0`（已实测验证 `dsh 0.3.0-rc.1`）。
+在桌面端打开「插件」→「添加插件」，输入 `https://github.com/fsk2142/fsk-fpga-workbench.git`，或选择通过 `npm pack` 生成的本地 `.tgz`。安装后在「已安装」中确认 `fsk fpga workbench` 已启用。组合包注册五个 Workbench Skill，声明兼容 `dsh >=0.1.7-rc.1 <0.4.0-0`（已实测验证 `dsh 0.3.0-rc.1` / `0.3.0-rc.2`）。CLI（`headless` profile）亦可通过 `dsh plugin --profile headless add <repo-or-tgz>` 安装后使用 `dsh --profile headless ...` 调用（需先配置 `dsh` PATH 与对应推理凭据）。
 
 ### Codex 与 DeepSeek Harness 的工程 Skill
 
@@ -45,7 +45,7 @@ python -B scripts/install_to_project.py --target "C:\Work\demo" --host all
 
 ## 命令行
 
-在插件目录使用 `scripts/fsk_wb.py`，也可用 `fpga-rtl-rules/scripts/fsk_wb.py` 的安装路径。在每个子命令后加 `--help` 查看选项。
+在 Git 仓库开发目录可使用 `scripts/fsk_wb.py`；在已安装的 DSH 原生插件包或工程技能副本中，统一使用 `skills/fpga-rtl-rules/scripts/fsk_wb.py`（或 `<skill>/scripts/fsk_wb.py`）。在每个子命令后加 `--help` 查看选项。
 
 ```powershell
 python -B scripts/fsk_wb.py check --profile core --root "C:\Work\demo" "C:\Work\demo\counter\rtl\counter.sv"
