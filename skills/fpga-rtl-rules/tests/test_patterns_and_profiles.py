@@ -1,0 +1,127 @@
+from pathlib import Path
+import re
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+PATTERNS_DIR = ROOT / "references/patterns"
+PROFILES_DIR = ROOT / "references/profiles"
+SKILL_MD = ROOT / "SKILL.md"
+DOCTOR_PY = ROOT / "scripts/workbench_doctor.py"
+XPM_PROFILE = PROFILES_DIR / "cdc_rdc_xpm.md"
+
+EXPECTED_PATTERNS = {
+    "p01_binary_tree.md",
+    "p02_skid_buffer.md",
+    "p03_bram_prefetch.md",
+    "p04_dsp_pipe.md",
+    "p05_div_round_sat.md",
+    "p06_stream_vs_axi_fsm.md",
+    "p07_mem_banking_fanout.md",
+}
+EXPECTED_PROFILES = {"cdc_rdc_xpm.md", "sys_ipi_ssi_versal.md"}
+ALLOWED_PROFILES = {"DATAPATH", "BUS_PROTO", "CTRL_FSM", "MEM_FIFO", "CDC_RDC", "SYS_INT"}
+META_RE = re.compile(r"^> profiles: ([A-Z0-9_, ]+) \| 触发：.+$")
+RULE_ID_RE = re.compile(r"^(?:R|V|O)\d+[a-z]?$")
+V34_BARE_DECIMAL_CAST_RE = re.compile(r"\b[A-Z][A-Z0-9_]*'\(\s*\d+\s*\)")
+CODE_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+
+
+def _load_rule_ids():
+    check_root = ROOT / "tools/format_tidy/fpga_rtl_format_check"
+    if str(check_root) not in sys.path:
+        sys.path.insert(0, str(check_root))
+    scripts_root = ROOT / "scripts"
+    if str(scripts_root) not in sys.path:
+        sys.path.insert(0, str(scripts_root))
+    from fpga_rtl_format_common import load_rules
+    return set(load_rules())
+
+
+def _card_files():
+    return sorted(list(PATTERNS_DIR.glob("*.md")) + list(PROFILES_DIR.glob("*.md")))
+
+
+def _first_non_heading_line(text):
+    for line in text.splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            return line.strip()
+    return ""
+
+
+class PatternAndProfileTests(unittest.TestCase):
+    def test_skill_md_relative_links_resolve(self):
+        text = SKILL_MD.read_text(encoding="utf-8")
+        links = MD_LINK_RE.findall(text)
+        self.assertTrue(links, "SKILL.md 缺少路由链接")
+        for target in links:
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            path_part = target.split("#", 1)[0].strip()
+            self.assertTrue(path_part, f"SKILL.md 存在空链接: {target}")
+            resolved = (SKILL_MD.parent / path_part).resolve()
+            self.assertTrue(resolved.exists(), f"SKILL.md 断链: {target} -> {resolved}")
+
+    def test_patterns_and_profiles_exact_file_sets(self):
+        self.assertEqual({p.name for p in PATTERNS_DIR.iterdir() if p.is_file()}, EXPECTED_PATTERNS)
+        self.assertEqual({p.name for p in PROFILES_DIR.iterdir() if p.is_file()}, EXPECTED_PROFILES)
+
+    def test_card_metadata_line_count_and_rule_ids(self):
+        rule_ids = _load_rule_ids()
+        cards = _card_files()
+        self.assertEqual(len(cards), len(EXPECTED_PATTERNS) + len(EXPECTED_PROFILES))
+        for path in cards:
+            with self.subTest(card=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertLessEqual(len(text.splitlines()), 155, f"{path.name} 超过 155 行")
+                meta = _first_non_heading_line(text)
+                match = META_RE.match(meta)
+                self.assertIsNotNone(match, f"{path.name} 首行 metadata 不合规: {meta!r}")
+                tags = [tag.strip() for tag in match.group(1).split(",") if tag.strip()]
+                self.assertTrue(tags, f"{path.name} 未标注 profiles")
+                self.assertTrue(set(tags) <= ALLOWED_PROFILES, f"{path.name} 含非法画像标签: {tags}")
+                for token in re.findall(r"`([^`\n]+)`", text):
+                    token = token.strip()
+                    if RULE_ID_RE.match(token):
+                        self.assertIn(token, rule_ids, f"{path.name} 引用了不存在的规则 ID: {token}")
+
+    def test_pattern_cards_sections_and_positive_snippets(self):
+        for path in sorted(PATTERNS_DIR.glob("*.md")):
+            with self.subTest(pattern=path.name):
+                text = path.read_text(encoding="utf-8")
+                for heading in ("## 1.", "## 2.", "## 3.", "## 4."):
+                    self.assertIn(heading, text, f"{path.name} 缺少章节 {heading}")
+                self.assertIn("fsk_wb.py new", text, f"{path.name} 未提示先执行 fsk_wb.py new")
+                positive = text.split("## 3.", 1)[0]
+                blocks = CODE_FENCE_RE.findall(positive)
+                self.assertTrue(blocks, f"{path.name} 缺少正面代码块")
+                for block in blocks:
+                    self.assertIsNone(V34_BARE_DECIMAL_CAST_RE.search(block), f"{path.name} 正面代码含裸十进制位宽强转 (V34)")
+                    has_cn_comment = False
+                    for line in block.splitlines():
+                        if line.lstrip().startswith("//"):
+                            self.assertRegex(line, r"[\u3400-\u9fff]", f"{path.name} 正面注释缺少中文: {line}")
+                            has_cn_comment = True
+                    self.assertTrue(has_cn_comment, f"{path.name} 正面代码块缺少中文注释")
+
+    def test_doctor_xpm_macro_list_matches_profile_card(self):
+        doctor_text = DOCTOR_PY.read_text(encoding="utf-8")
+        m_doctor = re.search(r"XPM_SCOPED_MAXDELAY_MACROS\s*=\s*\(([^)]*)\)", doctor_text)
+        self.assertIsNotNone(m_doctor, "workbench_doctor.py 缺少 XPM_SCOPED_MAXDELAY_MACROS")
+        doctor_macros = tuple(re.findall(r'"([^"]+)"', m_doctor.group(1)))
+        self.assertEqual(
+            doctor_macros,
+            ("xpm_fifo_async", "xpm_fifo_axis", "xpm_cdc_gray", "xpm_cdc_handshake"),
+        )
+        profile_text = XPM_PROFILE.read_text(encoding="utf-8")
+        m_profile = re.search(r"XPM_SCOPED_MAXDELAY_MACROS\s*=\s*\(([^)]*)\)", profile_text)
+        self.assertIsNotNone(m_profile, "cdc_rdc_xpm.md 未记录 XPM_SCOPED_MAXDELAY_MACROS 清单")
+        profile_macros = tuple(re.findall(r'"([^"]+)"', m_profile.group(1)))
+        self.assertEqual(profile_macros, doctor_macros)
+        for macro in doctor_macros:
+            self.assertIn(macro, profile_text, f"cdc_rdc_xpm.md 未覆盖宏 {macro}")
+
+
+if __name__ == "__main__":
+    unittest.main()

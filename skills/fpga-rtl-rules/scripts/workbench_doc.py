@@ -128,6 +128,8 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
         "uram_no_pipe": 0,
         "bram_no_oreg": 0,
         "dsp_no_mreg_or_preg": 0,
+        "xpm_missing_count": 0,
+        "has_raw_error_line": False,
         "blocking_rule_hits": {},
         "critical_rule_hits": {},
     }
@@ -210,6 +212,7 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
     # 4. run_synth.log hidden hard-block pipeline degradation ([Synth 8-6057]/[Synth 8-7052]/DSP MREG=0|PREG=0)
     if log_path is not None and log_path.is_file():
         log_text = log_path.read_text(encoding="utf-8-sig", errors="replace")
+        detail["has_raw_error_line"] = bool(re.search(r"^\s*ERROR:", log_text, re.M))
         uram_cnt = len(re.findall(r"\[Synth 8-6057\]", log_text))
         bram_cnt = len(re.findall(r"\[Synth 8-7052\]", log_text))
         dsp_no_pipe = 0
@@ -231,6 +234,18 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
         detail["uram_no_pipe"] = uram_cnt
         detail["bram_no_oreg"] = bram_cnt
         detail["dsp_no_mreg_or_preg"] = dsp_no_pipe
+        xpm_missing_cnt = len(re.findall(r"\[Synth 8-439\][^\n]*\bxpm_[a-z0-9_]+\b", log_text, re.I))
+        detail["xpm_missing_count"] = xpm_missing_cnt
+        if xpm_missing_cnt:
+            alerts.append(
+                f"[Synth 8-439] XPM 未识别（判 FAIL，请确认 `auto_detect_xpm` 与工具库配置）×{xpm_missing_cnt}"
+            )
+            summary_parts.append(
+                f"[Synth 8-439] XPM 未识别（判 FAIL，请确认 `auto_detect_xpm` 与工具库配置）×{xpm_missing_cnt}"
+            )
+        elif detail["has_raw_error_line"] and parse_synth_log_counts(log_path) is None:
+            alerts.append("综合日志检测到未完成汇总前的 `ERROR:` 错误行（判 FAIL）")
+            summary_parts.append("综合日志检测到未完成汇总前的 `ERROR:` 错误行（判 FAIL）")
         if uram_cnt:
             alerts.append(f"[Synth 8-6057] URAM 无流水×{uram_cnt}")
         if bram_cnt:
@@ -296,17 +311,29 @@ def cmd_update_synth(args) -> int:
             if not cmd_target.lower().startswith(expected_prefix.lower()):
                 print(f"[WARN] {util_path} Command 路径指向当前模块之外: {cmd_target}", file=sys.stderr)
 
+    has_log_err = (
+        bool(log_counts and int(log_counts["errors"]) > 0)
+        or (log_counts is None and bool(ooc_audit.get("has_raw_error_line")))
+    )
+    has_ooc_block = bool(ooc_audit["blocking_rule_hits"]) or bool(ooc_audit.get("xpm_missing_count"))
     if util is None or (timing is None and not is_pkg):
-        status = "未运行"
-        res_val = "未运行"
-        tim_val = "未运行"
-        gate_val = "未运行"
+        err_cnt = log_counts["errors"] if log_counts else "-"
+        cw_cnt = log_counts["critical_warnings"] if log_counts else "-"
+        warn_cnt = log_counts["warnings"] if log_counts else "-"
+        if has_log_err or has_ooc_block:
+            status = "FAIL"
+            res_val = "-"
+            tim_val = "-"
+            gate_val = f"`{err_cnt} / {cw_cnt} / {warn_cnt} / -`"
+        else:
+            status = "未运行"
+            res_val = "未运行"
+            tim_val = "未运行"
+            gate_val = "未运行"
     elif is_pkg and timing is None:
         err_cnt = log_counts["errors"] if log_counts else "-"
         cw_cnt = log_counts["critical_warnings"] if log_counts else "-"
         warn_cnt = log_counts["warnings"] if log_counts else "-"
-        has_log_err = bool(log_counts and int(log_counts["errors"]) > 0)
-        has_ooc_block = bool(ooc_audit["blocking_rule_hits"])
         status = "PASS" if (not has_log_err and not has_ooc_block) else "FAIL"
         res_val = f"`{util['lut']} / {util['ff']} / {util['latch']} / {util['bram']} / {util['dsp']}`"
         tim_val = "-"
@@ -319,8 +346,6 @@ def cmd_update_synth(args) -> int:
         err_cnt = log_counts["errors"] if log_counts else "-"
         cw_cnt = log_counts["critical_warnings"] if log_counts else "-"
         warn_cnt = log_counts["warnings"] if log_counts else "-"
-        has_log_err = bool(log_counts and int(log_counts["errors"]) > 0)
-        has_ooc_block = bool(ooc_audit["blocking_rule_hits"])
         status = "PASS" if (fail_total == 0 and not has_log_err and not has_ooc_block) else "FAIL"
         res_val = f"`{util['lut']} / {util['ff']} / {util['latch']} / {util['bram']} / {util['dsp']}`"
         tim_val = (

@@ -49,6 +49,7 @@ python -B scripts/install_to_project.py --target "C:\Work\demo" --host all
 
 ```powershell
 python -B scripts/fsk_wb.py check --profile core --root "C:\Work\demo" "C:\Work\demo\counter\rtl\counter.sv"
+python -B scripts/fsk_wb.py check --profile semantic --json --root "C:\Work\demo" "C:\Work\demo\counter"
 python -B scripts/fsk_wb.py tidy --dry-run --root "C:\Work\demo" "C:\Work\demo\counter\rtl\counter.sv"
 python -B scripts/fsk_wb.py new --kind module --subsystem "C:\Work\demo" --name pulse_counter --clock i_clk=8 --template register
 python -B scripts/fsk_wb.py init-skeleton "C:\Work\demo"
@@ -60,7 +61,7 @@ python -B scripts/fsk_wb.py clean "C:\Work\demo" --dry-run
 python -B scripts/fsk_wb.py status "C:\Work\demo" --json
 ```
 
-`new` 需要同级脚手架 Skill。默认的 `register` 支持多时钟，`fsm` 和 `axis` 生成单时钟 RTL 和对应的功能与覆盖 TB。直接调用 `scaffold_module.py` 时可用 `--rtl-rules-dir` 指定模板所在技能。
+`new` 需要同级脚手架 Skill。默认的 `register` 支持多时钟，`fsm` 和 `axis` 生成单时钟 RTL 和对应的功能与覆盖 TB。可选的 `check --profile semantic`、`doctor --semantic` 与 `FSK_WB_HOOK_SEMANTIC=1` 需要 Python 3.11+ 和 `pyslang 12.3+`，提供 M01–M14 语义检查，详见 [语义检查](skills/fpga-rtl-rules/references/semantic-checks.md)；默认检查路径不导入 pyslang。直接调用 `scaffold_module.py` 时可用 `--rtl-rules-dir` 指定模板所在技能。
 
 `status` 只读扫描模块标记、RTL 数量、已声明的时钟和现有验证或综合证据。缺少时钟元数据时，时钟域仍标为 `unknown`，另统计 `synth/*.xdc` 中行首的 `create_clock` 声明。JSON 的 `xdc_primary_clocks` 包含总条数和逐文件来源，同名声明在不同 XDC 中各计一次。该摘要不执行 Tcl，也不统计 `create_generated_clock`。CDC 脚本是否存在单独显示。证据文件早于最新 RTL 时标为可能过期。用 `--check` 即时跑只读 `core` 与 `habits` 检查，或用 `--core-report` 读取同工程根的现有报告。后者核对检查器版本、规则集和模块自有源码摘要。
 

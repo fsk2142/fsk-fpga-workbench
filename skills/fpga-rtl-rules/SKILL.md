@@ -29,8 +29,20 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 | 时序、流水切分、逻辑级数或微架构规格卡 | [时序与微架构设计指导](references/timing-and-architecture.md)（防组合逻辑爆炸、硬核流水退化与防震荡重构） |
 | 已确认 AMD 目标，涉及专用资源 | [AMD 资源与原语](references/amd-resources.md)，按实际器件和工具版本核对 |
 | 需要规则自检 | [核心检查和完整检查](references/format-tidy.md)，仅查文件卫生见[轻量检查](references/mechanical-checks.md) |
+| 需要可选 pyslang 语义检查（M01–M14，需 pyslang 12.3+） | [语义检查](references/semantic-checks.md) |
 | 范围、例外或检查报告有歧义 | [范围与结果约定](references/scope-and-results.md) |
 | 排版/命名执行闭环与硬件防错红线 | [rtl-style.md](../../rules/rtl-style.md) 与 [rtl-hardware-guardrails.md](../../rules/rtl-hardware-guardrails.md)（完整插件仓有效；工程复制安装模式请直接看 [naming.md](references/rules/naming.md) 与 [rtl-review.md](references/rtl-review.md)） |
+
+## 按模块画像动态加载（不要预读整个 patterns/ 目录）
+
+| 模块画像 | 触发特征 | 动态加载文件 |
+| --- | --- | --- |
+| `DATAPATH` | 高频算术、DSP、滤波、并行比较 | [p01_binary_tree.md](references/patterns/p01_binary_tree.md)、[p04_dsp_pipe.md](references/patterns/p04_dsp_pipe.md)、[p05_div_round_sat.md](references/patterns/p05_div_round_sat.md) |
+| `BUS_PROTO` | AXI4/AXI-Lite/AXI-Stream 流控 | [p02_skid_buffer.md](references/patterns/p02_skid_buffer.md)、[p06_stream_vs_axi_fsm.md](references/patterns/p06_stream_vs_axi_fsm.md) |
+| `CTRL_FSM` | 包解析、协议控制、多子 FSM 交互 | [p06_stream_vs_axi_fsm.md](references/patterns/p06_stream_vs_axi_fsm.md)、[p07_mem_banking_fanout.md](references/patterns/p07_mem_banking_fanout.md) |
+| `MEM_FIFO` | BRAM/URAM/LUTRAM/行缓存/FIFO | [p03_bram_prefetch.md](references/patterns/p03_bram_prefetch.md)、[p07_mem_banking_fanout.md](references/patterns/p07_mem_banking_fanout.md) |
+| `CDC_RDC` | 多时钟域、软硬混合复位、XPM | [cdc_rdc_xpm.md](references/profiles/cdc_rdc_xpm.md) |
+| `SYS_INT` | 板级封装、IPI BD、SSI 多 SLR、Versal | [sys_ipi_ssi_versal.md](references/profiles/sys_ipi_ssi_versal.md) |
 
 新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（54 条排版、骨架与注释结构）与 `habits`（30 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor`；Antigravity 另接入编辑后自动 hook，DSH 由技能/手工命令触发）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
 
@@ -39,6 +51,6 @@ python -B "<skill>/scripts/fsk_wb.py" check --profile core --json --root "<proje
 python -B "<skill>/scripts/fsk_wb.py" check --profile habits --json --root "<project>" "<edited-rtl-file>"
 ```
 
-路径使用实际技能目录和工程根。仅提供 `python3` 的环境用 `python3` 执行同一命令。
+路径使用实际技能目录和工程根。仅提供 `python3` 的环境用 `python3` 执行同一命令。装好 `pyslang 12.3+` 与 Python 3.11+ 后，可选用 `check --profile semantic`（M01–M14）或 `doctor --semantic`，详见[语义检查](references/semantic-checks.md)；默认 core/habits 不依赖 pyslang。
 
 交付时说明实际修改、适用规则和未确认项，分别描述编写状态与验证证据。此 skill 不安装工具、不启动服务，也不执行仿真、综合、实现或上板。

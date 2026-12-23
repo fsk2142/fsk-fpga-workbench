@@ -13,10 +13,31 @@ TIDY = SKILL / "tools/format_tidy"
 CHECK_DIR = TIDY / "fpga_rtl_format_check"
 CHECK = CHECK_DIR / "fpga_rtl_format_check_all.py"
 CLEANUP = TIDY / "fpga_rtl_format_cleanup/fpga_rtl_format_cleanup.py"
+SEMANTIC_LINT = SKILL / "tools/semantic_lint/semantic_lint.py"
 
 
 def python_command(script, args):
     return [sys.executable, "-X", "utf8", "-B", str(script), *map(str, args)]
+
+
+def _semantic_profile_tail(tail):
+    """Strip `--profile semantic` (or `--profile=semantic`) and signal routing."""
+    filtered = []
+    routed = False
+    index = 0
+    while index < len(tail):
+        token = tail[index]
+        if token == "--profile=semantic":
+            routed = True
+            index += 1
+            continue
+        if token == "--profile" and index + 1 < len(tail) and tail[index + 1] == "semantic":
+            routed = True
+            index += 2
+            continue
+        filtered.append(token)
+        index += 1
+    return filtered if routed else None
 
 
 def _workbench_version() -> str:
@@ -49,11 +70,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="FSK FPGA Workbench", allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"fsk_wb {_workbench_version()}")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check", add_help=False, help="检查 RTL，支持 core、habits 和 full")
+    commands.add_parser("check", add_help=False, help="检查 RTL，支持 core、habits、full 和 semantic")
     commands.add_parser("tidy", add_help=False, help="预演或应用支持的格式整理")
     commands.add_parser("new", add_help=False, help="从模板创建模块、子系统或板级工程")
     commands.add_parser("doc", add_help=False, help="受控更新验证/综合/实现/快照/踩坑文档")
-    commands.add_parser("doctor", add_help=False, help="执行 7 项规范与刚性骨架门禁巡检")
+    commands.add_parser("doctor", add_help=False, help="执行 D1–D7（+ 可选 D8 语义检查）规范与刚性骨架门禁巡检")
     commands.add_parser("clean", add_help=False, help="安全清理 build/ 与 EDA 可再生残留")
     commands.add_parser("init-skeleton", add_help=False, help="按刚性骨架补齐缺失目录与标准文档")
     commands.add_parser("run", add_help=False, help="零泄漏统一运行仿真/综合/板级工程")
@@ -76,6 +97,10 @@ def main(argv=None):
             "init-skeleton": SKILL / "scripts/workbench_skeleton.py",
             "run": SKILL / "scripts/workbench_run.py",
         }
+        if command == "check":
+            semantic_tail = _semantic_profile_tail(tail)
+            if semantic_tail is not None:
+                return subprocess.run(python_command(SEMANTIC_LINT, semantic_tail), check=False).returncode
         script = scripts[command]
         if command == "new" and not script.is_file():
             parser.error("new 需要安装同级 fpga-module-scaffold，或直接运行该 Skill 的 scaffold_module.py。")

@@ -7,6 +7,7 @@ from itertools import islice
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
@@ -15,6 +16,7 @@ from uuid import UUID, uuid4
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = PLUGIN_ROOT / "skills/fpga-rtl-rules/scripts"
 CHECK_DIR = PLUGIN_ROOT / "skills/fpga-rtl-rules/tools/format_tidy/fpga_rtl_format_check"
+SEMANTIC_LINT = PLUGIN_ROOT / "skills/fpga-rtl-rules/tools/semantic_lint/semantic_lint.py"
 EDIT_TOOLS = {"write_to_file", "replace_file_content", "multi_replace_file_content", "write_file", "edit_file"}
 DIAG_EXTENSIONS = {".sv", ".svh", ".v", ".md", ".py", ".ps1", ".tcl", ".do", ".xdc", ".txt", ".json", ".ini"}
 EXTRA_EXCLUSIONS = {"build", "dist", "gen", "test", "simulation", "test_bench"}
@@ -91,6 +93,91 @@ def edited_rtl(payload):
     return None
 
 
+def nearest_manifest_root(target, root):
+    for cur in (target.parent, *target.parent.parents):
+        if not cur.is_relative_to(root):
+            break
+        if (cur / ".fpga-workbench.json").is_file():
+            return cur
+        if cur == root:
+            break
+    return None
+
+
+def append_semantic_diagnostics(diagnostics, root, relative, target):
+    """Opt-in semantic lint hook; fail-open on timeout/OSError/unavailable."""
+    if os.environ.get("FSK_WB_HOOK_SEMANTIC") != "1":
+        return diagnostics
+    if nearest_manifest_root(target, root) is None:
+        return diagnostics
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                "-B",
+                str(SEMANTIC_LINT),
+                "--json",
+                "--root",
+                str(root),
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=8,
+            check=False,
+            cwd=str(root),
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return diagnostics
+    if completed.returncode == 3:
+        return diagnostics
+    try:
+        report = json.loads(completed.stdout or "")
+    except (ValueError, TypeError):
+        return diagnostics
+    if not isinstance(report, dict) or report.get("status") == "unavailable":
+        return diagnostics
+    for record in report.get("files", []) or []:
+        rec_path = record.get("path")
+        if not isinstance(rec_path, str) or not rec_path:
+            continue
+        candidate = Path(rec_path)
+        full = candidate if candidate.is_absolute() else (root / candidate)
+        try:
+            if full.resolve() != target.resolve():
+                continue
+        except OSError:
+            continue
+        for rule in record.get("rules", []) or []:
+            rule_id = rule.get("rule_id")
+            if not isinstance(rule_id, str):
+                continue
+            for finding in rule.get("findings", []) or []:
+                if not isinstance(finding, dict):
+                    continue
+                if finding.get("warning_level") != "serious" or finding.get("status") == "waived":
+                    continue
+                line = (finding.get("start") or {}).get("line")
+                reason = str(finding.get("reason", ""))[:360]
+                if type(line) is not int or line <= 0 or not reason:
+                    continue
+                item = {
+                    "workspace": root.as_posix(),
+                    "path": relative.as_posix(),
+                    "rule": rule_id,
+                    "line": line,
+                    "reason": reason,
+                }
+                if item not in diagnostics:
+                    diagnostics.append(item)
+                if len(diagnostics) >= MAX_DIAGNOSTICS:
+                    return diagnostics
+    return diagnostics
+
+
 def check_edit(payload):
     located = edited_rtl(payload)
     if located is None:
@@ -162,6 +249,7 @@ def check_edit(payload):
                             "reason": finding["reason"][:360],
                         }
                     )
+    diagnostics = append_semantic_diagnostics(diagnostics, root, relative, target)
     return diagnostics[:MAX_DIAGNOSTICS]
 
 

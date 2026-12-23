@@ -27,6 +27,7 @@ if {[catch {
     foreach source_file $sources {
         read_verilog -sv $source_file
     }
+    catch { auto_detect_xpm }
     read_xdc [file join $synth_dir "$top.xdc"]
     synth_design -mode out_of_context -part $part -top $top
     foreach clock_port $clock_ports {

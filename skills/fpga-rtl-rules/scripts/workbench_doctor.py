@@ -1,4 +1,4 @@
-"""Deterministic 7-point workspace hygiene & rigid-schema gate audit (D1-D7)."""
+"""Deterministic workspace hygiene & rigid-schema gate audit (D1–D7, optional D8 semantic)."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-from fsk_wb import CHECK, python_command
+from fsk_wb import CHECK, SEMANTIC_LINT, python_command
 from workbench_hygiene import (
     DATED_MD_RE,
     FUZZY_SCRIPT_NAMES,
@@ -126,6 +126,15 @@ def _check_markdown_health(md_path: Path, root: Path, issues):
 
 def _join_rel(prefix: str, child: str) -> str:
     return child if prefix in ("", ".") else f"{prefix}/{child}"
+
+
+XPM_SCOPED_MAXDELAY_MACROS = ("xpm_fifo_async", "xpm_fifo_axis", "xpm_cdc_gray", "xpm_cdc_handshake")
+
+_SV_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)')
+
+
+def _strip_sv_comments(text: str) -> str:
+    return _SV_COMMENT_RE.sub(" ", text)
 
 
 def _strip_tcl_comments(text: str) -> str:
@@ -301,6 +310,43 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                         "模块 XDC 同时包含 set_clock_groups -asynchronous 与 set_max_delay -datapath_only，"
                         "前者优先级最高会静默覆盖多比特 CDC 偏斜上限（TIMING-24），请拆分为路径级 set_false_path 或隔离时钟对作用域。",
                     )
+                if has_async_groups and rtl_dir.is_dir():
+                    xpm_hits = set()
+                    for src in sorted(rtl_dir.rglob("*")):
+                        if not src.is_file() or src.suffix.lower() not in {".sv", ".v", ".svh"}:
+                            continue
+                        rel_parts = [p.lower() for p in src.relative_to(rtl_dir).parts]
+                        dir_parts = rel_parts[:-1]
+                        if any(
+                            p == "arch" or "_bak_" in p or p.startswith("_bak_") or "_archive" in p
+                            for p in dir_parts
+                        ):
+                            continue
+                        stem = src.stem.lower()
+                        if stem.startswith("tb_") or stem.endswith(("_tb", "_stub", "_probe", "_tb_cov")):
+                            continue
+                        try:
+                            src_text = _strip_sv_comments(src.read_text(encoding="utf-8-sig", errors="replace"))
+                        except OSError:
+                            continue
+                        for macro in XPM_SCOPED_MAXDELAY_MACROS:
+                            if re.search(rf"\b{macro}\b", src_text):
+                                xpm_hits.add(macro)
+                    if xpm_hits:
+                        clocks = manifest.get("clocks") or {}
+                        manifest_clk_cnt = len(clocks) if isinstance(clocks, dict) else 0
+                        xdc_clk_cnt = len(re.findall(r"\bcreate_clock\b", xdc_active))
+                        clk_cnt = max(manifest_clk_cnt, xdc_clk_cnt)
+                        xpm_list = ", ".join(sorted(xpm_hits))
+                        _add_issue(
+                            issues,
+                            "D4",
+                            "ERROR" if clk_cnt <= 2 else "WARN",
+                            rel_xdc,
+                            f"模块 RTL 例化 XPM 宏（{xpm_list}）且 XDC 使用 set_clock_groups -asynchronous；"
+                            "XPM 内部 Scoped XDC 的 set_max_delay -datapath_only 会被最高优先级静默覆盖（TIMING-24），"
+                            "请改用路径级 set_false_path 隔离其余单比特异步路径。",
+                        )
                 has_mcp_setup = bool(re.search(r"\bset_multicycle_path\b[^\n]*-setup\b", xdc_active))
                 has_mcp_hold = bool(re.search(r"\bset_multicycle_path\b[^\n]*-hold\b", xdc_active))
                 if has_mcp_setup and not has_mcp_hold:
@@ -505,7 +551,103 @@ def _check_board_prj(board_dir: Path, root: Path, issues, rtl_index: dict):
                 )
 
 
-def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_core: bool = False) -> int:
+def _semantic_module_dirs(root: Path, manifest: dict) -> list[Path]:
+    kind = manifest.get("kind") if manifest else None
+    if kind == "module":
+        return [root]
+    if kind == "board_prj":
+        return [root] if (root / "rtl").is_dir() else []
+    modules = []
+    if not root.is_dir():
+        return modules
+    for child in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_dir():
+            continue
+        child_manifest = load_manifest(child) or {}
+        if child_manifest.get("kind") == "module":
+            modules.append(child)
+    return modules
+
+
+def _run_semantic_checks(root: Path, manifest: dict, issues):
+    for mod_dir in _semantic_module_dirs(root, manifest):
+        try:
+            rel_mod = mod_dir.relative_to(root).as_posix()
+        except ValueError:
+            rel_mod = mod_dir.as_posix()
+        try:
+            proc = subprocess.run(
+                python_command(SEMANTIC_LINT, ("--json", "--root", root, mod_dir)),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+        except OSError as exc:
+            _add_issue(issues, "D8", "WARN", rel_mod, f"semantic lint 无法启动：{exc}")
+            continue
+        report = None
+        if proc.stdout.strip():
+            try:
+                report = json.loads(proc.stdout)
+            except ValueError:
+                report = None
+        status = report.get("status") if isinstance(report, dict) else None
+        if proc.returncode == 3 or status == "unavailable":
+            reason = ""
+            if isinstance(report, dict):
+                reason = str((report.get("availability") or {}).get("reason") or "")
+            reason = reason or "pyslang 未安装或版本低于 12.3"
+            _add_issue(
+                issues,
+                "D8",
+                "WARN",
+                rel_mod,
+                f"semantic lint 不可用：{reason}（未假装 PASS，请修复环境后重跑）。",
+            )
+            continue
+        if proc.returncode == 2 or status == "unresolved":
+            details = []
+            if isinstance(report, dict):
+                details.extend(str(item) for item in (report.get("unresolved") or []) if item)
+                missing = [str(item) for item in (report.get("missing_modules") or []) if item]
+                joined = " ".join(details)
+                for name in missing:
+                    if name not in joined:
+                        details.append(f"缺少模块: {name}")
+            detail = "；".join(details[:4]) or "存在未解析模块或依赖缺失"
+            _add_issue(issues, "D8", "WARN", rel_mod, f"semantic lint 未解析（unresolved）：{detail}")
+        if not isinstance(report, dict):
+            if proc.returncode != 2 and status != "unresolved":
+                _add_issue(issues, "D8", "WARN", rel_mod, f"semantic lint 输出无法解析（exit={proc.returncode}），已跳过。")
+            continue
+        for record in report.get("files", []) or []:
+            rec_path = record.get("path") or rel_mod
+            for rule in record.get("rules", []) or []:
+                rule_id = rule.get("rule_id", "?")
+                for finding in rule.get("findings", []) or []:
+                    line = (finding.get("start") or {}).get("line", 1)
+                    reason = finding.get("reason", "")
+                    if finding.get("warning_level") == "serious" and finding.get("status") != "waived":
+                        _add_issue(
+                            issues,
+                            "D8",
+                            "ERROR",
+                            rec_path,
+                            f"[semantic:{rule_id}] L{line}: {reason}",
+                        )
+                    elif finding.get("status") == "review":
+                        _add_issue(
+                            issues,
+                            "D8",
+                            "INFO",
+                            rec_path,
+                            f"[semantic:{rule_id}] L{line}: {reason}",
+                        )
+
+
+def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_core: bool = False,
+               semantic: bool = False) -> int:
     root = root.resolve(strict=True)
     issues = []
     rtl_index = {}
@@ -608,6 +750,9 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                                     f"[{profile}:{rule.get('rule_id')}] L{f.get('start', {}).get('line', 1)}: {f.get('reason', '')}",
                                 )
 
+    if semantic:
+        _run_semantic_checks(root, manifest, issues)
+
     errors = sum(1 for i in issues if i["severity"] == "ERROR")
     warnings = sum(1 for i in issues if i["severity"] == "WARN")
     infos = sum(1 for i in issues if i["severity"] == "INFO")
@@ -634,13 +779,20 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="执行 7 项规范与刚性骨架门禁巡检 (D1-D7)")
+    parser = argparse.ArgumentParser(description="执行 D1–D7（+ 可选 D8 语义检查）规范与刚性骨架门禁巡检")
     parser.add_argument("root", type=Path, nargs="?", default=Path.cwd(), help="子系统、模块或板级工程根目录")
     parser.add_argument("--strict", action="store_true", help="WARN 也视为失败退出")
     parser.add_argument("--json", action="store_true", help="输出 UTF-8 JSON")
     parser.add_argument("--skip-core", action="store_true", help="跳过 D7 RTL core 静态检查")
+    parser.add_argument("--semantic", action="store_true", help="可选启用 pyslang 语义检查（D8，需 pyslang 12.3+）")
     args = parser.parse_args(argv)
-    return run_doctor(args.root, strict=args.strict, as_json=args.json, skip_core=args.skip_core)
+    return run_doctor(
+        args.root,
+        strict=args.strict,
+        as_json=args.json,
+        skip_core=args.skip_core,
+        semantic=args.semantic,
+    )
 
 
 if __name__ == "__main__":

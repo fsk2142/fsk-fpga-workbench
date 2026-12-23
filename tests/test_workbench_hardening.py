@@ -527,6 +527,262 @@ class WorkbenchHardeningTests(unittest.TestCase):
             self.assertNotIn("UTF-8 BOM", d4_ok_msgs)
             self.assertNotIn("bins ... = default", d4_ok_msgs)
 
+    def test_synth_template_auto_detect_xpm_before_synth(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_xpm_tcl"
+            subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", "m_xpm", "--clock", "i_clk=10"],
+                check=True,
+            )
+            tcl = (sub / "m_xpm/synth/run_synth.tcl").read_text(encoding="utf-8")
+            self.assertIn("catch { auto_detect_xpm }", tcl)
+            self.assertLess(tcl.index("read_verilog"), tcl.index("catch { auto_detect_xpm }"))
+            self.assertLess(tcl.index("catch { auto_detect_xpm }"), tcl.index("read_xdc"))
+            self.assertLess(tcl.index("catch { auto_detect_xpm }"), tcl.index("synth_design"))
+
+    def test_update_synth_fails_on_xpm_missing_synth_8_439(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_xpm_doc"
+            subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", "m_xpm_miss", "--clock", "i_clk=10"],
+                check=True,
+            )
+            mod = sub / "m_xpm_miss"
+            rep = mod / "synth/reports"
+            rep.mkdir(parents=True, exist_ok=True)
+            (rep / "utilization.rpt").write_text(
+                "| CLB LUTs* | 500 | 0 | 100000 |\n| CLB Registers | 600 | 0 | 200000 |\n"
+                "| Register as Latch | 0 |\n| Block RAM Tile | 2 |\n| DSPs | 4 |\n",
+                encoding="utf-8",
+            )
+            (rep / "timing_summary.rpt").write_text(
+                "Design Timing Summary\n---------------------\n"
+                "  0.500  0.000  0  500  0.050  0.000  0  500  1.500  0.000  0  100\n"
+                "Logic Levels: 8\n",
+                encoding="utf-8",
+            )
+            log_path = sub / "build/m_xpm_miss/synth/run_synth.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("ERROR: [Synth 8-439] module 'xpm_fifo_async' not found\n", encoding="utf-8")
+            audit = workbench_doc.parse_ooc_audit_findings(rep, log_path)
+            self.assertEqual(audit["xpm_missing_count"], 1)
+            upd = subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(mod)],
+                capture_output=True, text=True, encoding="utf-8", check=True,
+            )
+            self.assertIn("[Synth 8-439]", upd.stderr)
+            synth_md = (mod / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：FAIL", synth_md)
+            self.assertIn("[Synth 8-439]", synth_md)
+
+    def test_update_synth_fails_on_synth_log_errors_without_utilization_rpt(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_xpm_doc_nr"
+            subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", "m_xpm_nr", "--clock", "i_clk=10"],
+                check=True,
+            )
+            mod = sub / "m_xpm_nr"
+            log_path = sub / "build/m_xpm_nr/synth/run_synth.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(
+                "ERROR: [Synth 8-439] module 'xpm_fifo_async' not found\n"
+                "1 Warnings, 0 Critical Warnings and 1 Errors encountered\n",
+                encoding="utf-8",
+            )
+            upd = subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(mod)],
+                capture_output=True, text=True, encoding="utf-8", check=True,
+            )
+            self.assertIn("[Synth 8-439]", upd.stderr)
+            synth_md = (mod / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：FAIL", synth_md)
+            self.assertIn("[Synth 8-439]", synth_md)
+
+    def test_doctor_d4_ignores_xpm_macros_in_string_literals(self):
+        inject = (
+            "    localparam string S_DESC = \"xpm_fifo_async xpm_cdc_gray\";\n"
+            "    localparam string S_ESC = \"say \\\"xpm_fifo_axis\\\"\";\n"
+            "    // 注释中的 xpm_cdc_handshake 同样不应误报"
+        )
+        with TemporaryDirectory() as tmp:
+            mod = self._make_xpm_clock_module(
+                Path(tmp), "m_xpm_str", ["i_clk_a=10", "i_clk_b=8"], inject
+            )
+            doc = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(mod), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            d4_messages = "\n".join(i["message"] for i in doc["issues"] if i["code"] == "D4")
+            self.assertNotIn("TIMING-24", d4_messages)
+            self.assertNotIn("xpm_fifo_async", d4_messages)
+            self.assertNotIn("xpm_fifo_axis", d4_messages)
+            self.assertNotIn("xpm_cdc_gray", d4_messages)
+
+    def _make_xpm_clock_module(self, tmp: Path, name: str, clocks: list[str], inject: str) -> Path:
+        sub = tmp / f"sub_{name}"
+        subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+        cmd = [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", name]
+        for clk in clocks:
+            cmd.extend(["--clock", clk])
+        subprocess.run(cmd, check=True)
+        mod = sub / name
+        sv_path = mod / "rtl" / f"{name}.sv"
+        sv_txt = sv_path.read_text(encoding="utf-8")
+        self.assertIn("endmodule", sv_txt)
+        sv_path.write_text(sv_txt.replace("endmodule", inject + "\nendmodule"), encoding="utf-8", newline="\n")
+        clock_lines = [
+            f"create_clock -period {clk.split('=')[1]}.0 -name {clk.split('=')[0]} [get_ports {clk.split('=')[0]}]"
+            for clk in clocks
+        ]
+        clock_lines.append(
+            "set_clock_groups -asynchronous "
+            + " ".join(f"-group [get_clocks {clk.split('=')[0]}]" for clk in clocks)
+        )
+        (mod / "synth" / f"{name}.xdc").write_text("\n".join(clock_lines) + "\n", encoding="utf-8")
+        return mod
+
+    def test_doctor_d4_xpm_clock_groups_severity(self):
+        xpm_inst = (
+            "    xpm_fifo_async #(.FIFO_MEMORY_TYPE(\"block\")) u_xpm (\n"
+            "        .wr_clk(i_clk_a),\n"
+            "        .rd_clk(i_clk_b)\n"
+            "    );"
+        )
+        with TemporaryDirectory() as tmp:
+            mod2 = self._make_xpm_clock_module(Path(tmp), "m_xpm2", ["i_clk_a=10", "i_clk_b=8"], xpm_inst)
+            doc2 = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(mod2), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            xpm2 = [i for i in doc2["issues"] if i["code"] == "D4" and "xpm_fifo_async" in i["message"]]
+            self.assertTrue(xpm2, doc2["issues"])
+            self.assertTrue(any(i["severity"] == "ERROR" and "TIMING-24" in i["message"] for i in xpm2), xpm2)
+            self.assertTrue(any("set_false_path" in i["message"] for i in xpm2), xpm2)
+        with TemporaryDirectory() as tmp:
+            xpm_inst3 = (
+                "    xpm_fifo_async #(.FIFO_MEMORY_TYPE(\"block\")) u_xpm (\n"
+                "        .wr_clk(i_clk_a),\n"
+                "        .rd_clk(i_clk_b)\n"
+                "    );"
+            )
+            mod3 = self._make_xpm_clock_module(Path(tmp), "m_xpm3", ["i_clk_a=10", "i_clk_b=8", "i_clk_c=6"], xpm_inst3)
+            doc3 = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(mod3), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            xpm3 = [i for i in doc3["issues"] if i["code"] == "D4" and "xpm_fifo_async" in i["message"]]
+            self.assertTrue(xpm3, doc3["issues"])
+            self.assertTrue(all(i["severity"] == "WARN" for i in xpm3), xpm3)
+            self.assertFalse(any(i["severity"] == "ERROR" and "TIMING-24" in i["message"] for i in xpm3), xpm3)
+        with TemporaryDirectory() as tmp:
+            mod_c = self._make_xpm_clock_module(
+                Path(tmp), "m_xpmc", ["i_clk_a=10", "i_clk_b=8"], "    // 仅在注释中提及 xpm_fifo_async 不应误报"
+            )
+            doc_c = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(mod_c), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            d4_c = [i for i in doc_c["issues"] if i["code"] == "D4"]
+            self.assertFalse(any("TIMING-24" in i["message"] or "xpm_fifo_async" in i["message"] for i in d4_c), d4_c)
+
+    def test_doctor_d4_xpm_scan_skips_arch_and_tb_probe_files(self):
+        with TemporaryDirectory() as tmp:
+            mod = self._make_xpm_clock_module(
+                Path(tmp), "m_xpm_scope", ["i_clk_a=10", "i_clk_b=8"], ""
+            )
+            arch_dir = mod / "rtl/arch"
+            arch_dir.mkdir(parents=True, exist_ok=True)
+            (arch_dir / "alt.sv").write_text(
+                "module alt(input logic i_clk_a, input logic i_clk_b);\n"
+                "    xpm_fifo_async #(.FIFO_MEMORY_TYPE(\"block\")) u_xpm (\n"
+                "        .wr_clk(i_clk_a), .rd_clk(i_clk_b)\n"
+                "    );\n"
+                "endmodule\n",
+                encoding="utf-8",
+            )
+            (mod / "rtl/tb_xpm_probe.sv").write_text(
+                "module tb_xpm_probe;\n"
+                "    xpm_fifo_async u_xpm (.wr_clk(1'b0), .rd_clk(1'b0));\n"
+                "endmodule\n",
+                encoding="utf-8",
+            )
+            (mod / "rtl/vcd_probe.sv").write_text(
+                "module vcd_probe;\n"
+                "    xpm_cdc_gray u_xpm (.src_clk(1'b0), .dest_clk(1'b0));\n"
+                "endmodule\n",
+                encoding="utf-8",
+            )
+            doc = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(mod), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            d4_msgs = [i["message"] for i in doc["issues"] if i["code"] == "D4"]
+            self.assertFalse(
+                any("TIMING-24" in msg or "xpm_fifo_async" in msg or "xpm_cdc_gray" in msg for msg in d4_msgs),
+                d4_msgs,
+            )
+
+    def test_update_synth_fails_on_raw_error_line_without_summary_line(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_raw_err"
+            subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", "m_raw_err", "--clock", "i_clk=10"],
+                check=True,
+            )
+            mod = sub / "m_raw_err"
+            log_path = sub / "build/m_raw_err/synth/run_synth.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text("ERROR: [Synth 8-439] module 'foo_missing' not found\n", encoding="utf-8")
+            audit = workbench_doc.parse_ooc_audit_findings(mod / "synth/reports", log_path)
+            self.assertTrue(audit["has_raw_error_line"])
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(mod)],
+                check=True, capture_output=True, text=True, encoding="utf-8",
+            )
+            synth_md = (mod / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：FAIL", synth_md)
+            self.assertIn("ERROR:", synth_md)
+
+            # Even when stale passing reports exist, a fresh raw ERROR: log must force FAIL.
+            reports = mod / "synth/reports"
+            reports.mkdir(parents=True, exist_ok=True)
+            (reports / "utilization.rpt").write_text(
+                "| Slice LUTs* | 12 | 0 | 0 | 63400 | 0.02 |\n", encoding="utf-8",
+            )
+            (reports / "timing_summary.rpt").write_text(
+                "Design Timing Summary\n"
+                "---------------------\n"
+                "  1.200   0.000   0   10   0.100   0.000   0   10   1.000   0.000   0   10\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(mod)],
+                check=True, capture_output=True, text=True, encoding="utf-8",
+            )
+            synth_md_stale = (mod / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：FAIL", synth_md_stale)
+            self.assertIn("ERROR:", synth_md_stale)
+
+            # When synth_design completed with 0 Errors encountered, a caught optional report ERROR:
+            # after synth_design must NOT falsely flip a passing OOC synthesis to FAIL.
+            log_path.write_text(
+                "0 Infos, 1 Warnings, 0 Critical Warnings and 0 Errors encountered.\n"
+                "synth_design completed successfully\n"
+                "ERROR: [Common 17-170] Unknown option '-json', please type 'report_design_analysis -help'\n",
+                encoding="utf-8",
+            )
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(mod)],
+                check=True, capture_output=True, text=True, encoding="utf-8",
+            )
+            synth_md_caught = (mod / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：PASS", synth_md_caught)
+
 
 if __name__ == "__main__":
     unittest.main()
