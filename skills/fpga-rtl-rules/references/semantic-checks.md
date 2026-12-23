@@ -1,6 +1,6 @@
-# 可选语义静态检查（M01–M14，pyslang 12.3+）
+# 可选语义静态检查（M01–M28，pyslang 12.3+）
 
-本页描述 `skills/fpga-rtl-rules/tools/semantic_lint/` 下的可选语义检查引擎。它默认不参与 `core`/`habits` 门禁，`format_tidy/fpga_rtl_format_check/` 与默认 `fsk_wb.py doctor` 均不导入 `pyslang`。启用前请确认 Python ≥ 3.11 且安装 `pyslang >= 12.3`。
+本页描述 `skills/fpga-rtl-rules/tools/semantic_lint/` 下的可选语义检查引擎（共 28 条规则 `M01`–`M28`）。它默认不参与 `core`/`habits` 门禁，`format_tidy/fpga_rtl_format_check/` 与默认 `fsk_wb.py doctor` 均不导入 `pyslang`。启用前请确认 Python ≥ 3.11 且安装 `pyslang >= 12.3`。
 
 ## 1. 命令与退出码
 
@@ -9,7 +9,11 @@ python -B "<skill>/scripts/fsk_wb.py" check --profile semantic --json --root "<p
 python -B "<skill>/scripts/fsk_wb.py" doctor --semantic --json "<subsystem_or_module>"
 ```
 
-`fsk_wb.py check --profile semantic` 在路由到语义引擎前剥离 `--profile semantic`，不会改动 `core`/`habits`/`full` 的检查器选择。也可以直接调用 `tools/semantic_lint/semantic_lint.py`，支持 `--root`、`--json`、`--no-amd-stubs`、`--part`。
+`fsk_wb.py check --profile semantic` 在路由到语义引擎前剥离 `--profile semantic`，不会改动 `core`/`habits`/`full` 的检查器选择。也可以直接调用 `tools/semantic_lint/semantic_lint.py`，支持 `--root`、`--json`、`--no-amd-stubs`、`--part`、`--quick`、`--sweep-params`、`--rules`。
+
+- `--quick`：快速单轮模式，跳过 `M15`/`M16`/`M18`–`M20`/`M25` 与 `--sweep-params`（`M28`）等慢速扩展检查；编辑后 hook 默认使用该模式。
+- `--sweep-params`：按需启用 `M28` 参数边界极值扫描（默认关闭），仅首轮编译 0 `M05` 且无 `unresolved` 时执行。
+- `--rules M01,M15`：仅报告指定规则（逗号或空白分隔，`ALL`/`*` 表示全部）；也可在 `manifest.semantic.rules` 配置字符串列表或逗号分隔字符串，CLI `--rules` 优先于 manifest。非法规则 ID 记为 `unresolved`（退出码 `2`）。
 
 | 退出码 | 状态 | 含义 |
 | --- | --- | --- |
@@ -38,8 +42,22 @@ JSON 报告包含 `tool`、`profile: "semantic"`、`status`、`availability`（�
 | M12 | `serious` / `review` | AST 枚举 FSM 状态图 | 枚举状态从复位不可达或无任何转移（陷阱态）；精确追踪 `always_ff` 实际次态变量，`default:` 目标优先于 `case` 前置 `next_state = state;` 自保持继承，显式空分支与未列出状态的可达自保持终端态降级为 `review`（`warning_level="info"`） | [p06_stream_vs_axi_fsm.md](patterns/p06_stream_vs_axi_fsm.md) | 可豁免 |
 | M13 | `review`（`warning_level="info"`） | AST (`always_comb` + `for`) | 循环体（含 `if`/`case` 条件与选择读）同时读写同一数组/向量，可能形成 O(N) 组合链；不导致门禁失败 | [p01_binary_tree.md](patterns/p01_binary_tree.md) | 可豁免 |
 | M14 | `serious` | AST 参数求值 + Slang `range-width-oob` | `$clog2(...)` 结果为 `<= 0` 或非法/退化参数位宽 | [timing-and-architecture.md](timing-and-architecture.md) | 可豁免 |
+| M15 | `serious` / `review` | AST 加权组合深度 DAG（LUT6-eq） | 预综合组合逻辑深度 `D_max` 超过器件校准阈值：`> max(1.35×N_red, 22)` 为 `serious`；`> 1.10×N_green` 为 `review`（`warning_level="info"`）。并行树归约可通过，16 次串行 argmax 循环链会触发 | [p01_binary_tree.md](patterns/p01_binary_tree.md) | 可豁免 |
+| M16 | `review`（`warning_level="info"`） | AST 输出端口组合锥 | 时序模块（含 `always_ff`）主输出端口的组合逻辑锥深度 `> 1.5` LUT6-eq，建议输出寄存；不导致门禁失败 | [p01_binary_tree.md](patterns/p01_binary_tree.md) | 可豁免 |
+| M17 | `serious` | AST (`VariableSymbol` + `BinaryExpression`) | 非循环 32 位 `int`/`integer` 变量作为数组下标或比较器操作数；`>= 64` 位向量配合 `>= 6` 位非常量动态移位（桶形移位器膨胀） | [p01_binary_tree.md](patterns/p01_binary_tree.md) | 可豁免 |
+| M18 | `serious` | AST (`always_ff` 单边/多边时钟域传播) | 至少检测到 2 个异步时钟域时，跨域路径未经过 XPM CDC/FIFO 宏或 `>= 2` 级单比特 `ASYNC_REG` 同步链；单边 `always_ff @(posedge i_clk)` 与多边 `EventListControl` 均支持 | [cdc_rdc_xpm.md](profiles/cdc_rdc_xpm.md) | 可豁免 |
+| M19 | `serious` | AST (`ASYNC_REG` 属性与同步链结构) | 宽总线 `ASYNC_REG`（非 Gray 指针命名）；组合逻辑直接驱动同步链首级（CDC-10）；同一源时钟域寄存器扇出到同一目的域的 `>= 2` 条 `ASYNC_REG` 链（CDC-11） | [cdc_rdc_xpm.md](profiles/cdc_rdc_xpm.md) | 可豁免 |
+| M20 | `serious` / `review` | AST 复位域传播 | 异步复位源寄存器驱动无复位或不同异步复位的目标寄存器（RDC）；枚举 FSM 寄存器为 `serious`，普通数据寄存器为 `review`（`warning_level="info"`）；同步链/XPM 边界跳过 | [p11_multiclock_reset_seq_rdc.md](patterns/p11_multiclock_reset_seq_rdc.md) | 可豁免 |
+| M21 | `serious` | AST (`always_ff` + `SignalEventControl`/`EventListControl`) | 异步复位敏感表中的复位信号由同模块组合表达式生成（如 `assign arst_n = i_rst_n & ~soft_clr;`），存在毛刺误复位风险；单纯线别名或输入端口直连不报 | [p11_multiclock_reset_seq_rdc.md](patterns/p11_multiclock_reset_seq_rdc.md) | 可豁免 |
+| M22 | `serious` | Slang `AnalysisManager` `inferred-latch` | `always_comb` 过程赋值路径不完整被推断为锁存器（与 FSK `V10` 对齐，覆盖 `always_comb` 过程）；独立归类为 M22（不混入 M05） | [rtl-constructs.md](rules/rtl-constructs.md) | 可豁免 |
+| M23 | `serious` | Slang `shift-count-overflow` / `signed-logical-shift` + AST | 移位量超过操作数位宽、有符号向量使用逻辑右移 `>>`（应为 `>>>`）；AST 兜底捕获无符号非恒定表达式与常量 `C < 0`、`C >= 2^W` 或 `0` 边界的恒真/恒假比较；编译期常量比较跳过 | [p05_div_round_sat.md](patterns/p05_div_round_sat.md) | 可豁免 |
+| M24 | `serious` | AST (`ConcatenationExpression` / 右移左操作数) | 自定宽上下文进位丢失：拼接操作数或右移（`>>`/`>>>`）左操作数内的 `+`/`-` 按原始未扩展操作数最大位宽求值，进位被静默截断；上下文位宽已扩展（如 `(a + b) << 2` 赋给更宽目标）、左移与上下文定宽比较 `(a + b) == c` 不报 | [p05_div_round_sat.md](patterns/p05_div_round_sat.md) | 可豁免 |
+| M25 | `review`（`warning_level="info"`） | AST (`ready`/`tready` 输出组合依赖锥) | 时序模块组合 `ready`/`tready` 输出未与模块显式复位输入门控，复位期间可能保持高电平；显式与复位信号门控或寄存输出即通过 | [p02_skid_buffer.md](patterns/p02_skid_buffer.md) | 可豁免 |
+| M26 | `serious` | AST (`FixedSizeUnpackedArrayType` + 组合读) | 总容量 `>= 4096` bit（或深度 `>= 64` 且总容量 `>= 1024` bit）且未声明 `ram_style = "distributed"` 的未打包数组在组合上下文（连续赋值/`always_comb`/`always @*`）中异步读取 | [p03_bram_prefetch.md](patterns/p03_bram_prefetch.md) | 可豁免 |
+| M27 | `serious` | AST (`InterfacePortSymbol` + `HierarchicalValueExpression`) | 接口端口未声明 modport；可综合 RTL 出现跨子实例层次引用（放行 modport 端口、结构体成员与 `pkg::sym`） | [rtl-constructs.md](rules/rtl-constructs.md) | 可豁免 |
+| M28 | `serious` | AST + 多轮 `paramOverrides` 展开（仅 `--sweep-params`） | 对顶层 `DEPTH`/`N`/`NUM_*`/`LANES`/`CHANNELS`/`BANKS`/`WAYS`/`ENTRIES` 整数参数最多 4 个注入 `{1, 3}` 重新展开，捕获新触发的 `M14` 或展开错误并注明失败覆盖值 | [timing-and-architecture.md](timing-and-architecture.md) | 可豁免 |
 
-豁免写法：在发现所在行或紧邻上方的连续 `//` 注释块写 `// WAIVE[M01]: 具体理由`。被豁免发现记录为 `status="waived"`，不触发失败；M05 不可豁免。`M12` 可达显式自保持终端态与 `M13` 记录为 `status="review"`、`warning_level="info"`，退出码仍为 `0`。
+豁免写法：在发现所在行或紧邻上方的连续 `//` 注释块写 `// WAIVE[M01]: 具体理由`。被豁免发现记录为 `status="waived"`，不触发失败；M05 不可豁免。`M12` 可达显式自保持终端态与 `M13`/`M16`/`M20`（数据寄存器）/`M25` 记录为 `status="review"`、`warning_level="info"`，退出码仍为 `0`。
 
 ## 3. 清单闭包与优先级
 
@@ -59,12 +77,13 @@ manifest.semantic > manifest.deps 拓扑推导 > rtl/*.sv（及 .v）回退
     "incdirs": ["rtl/inc"],
     "defines": ["SYNTHESIS", "SIMULATION"],
     "top_params": {"WIDTH": 16, "AW": "8"},
-    "use_amd_stubs": true
+    "use_amd_stubs": true,
+    "rules": ["M01", "M15"]
   }
 }
 ```
 
-- `packages`/`sources`/`incdirs` 相对模块目录；`defines` 省略时默认 `["SYNTHESIS"]`；`top_params` 转为 `PARAM=VALUE` 传入 `paramOverrides`；`use_amd_stubs` 默认 `true`。
+- `packages`/`sources`/`incdirs` 相对模块目录；`defines` 省略时默认 `["SYNTHESIS"]`；`top_params` 转为 `PARAM=VALUE` 传入 `paramOverrides`；`use_amd_stubs` 默认 `true`；`rules` 可选，字符串列表或逗号分隔字符串，仅保留指定规则发现（省略表示全部 `M01`–`M28`）。
 - `deps` 非空且无 `semantic` 时，递归解析每个依赖（相对模块目录），先收集 `<dep>/rtl/*_pkg.sv` 再收集 `<dep>/rtl/*.sv`（跳过 `arch/`、`_bak_`、`_archive`、`tb_*`、`*_tb.sv`、`*_stub.sv`）。依赖项先查 `mod_dir/dep`，未命中且为不含 `..` 的相对路径时再查同级 `mod_dir.parent/dep`（支持 `"c2d_pkg"` 这类同级模块裸名）；两处都不存在才记录 `unresolved`（退出 `2`），不会静默跳过。
 - 模块 RTL 中 `import <pkg>::*` 引用的同级 `*_pkg/rtl/*_pkg.sv` 会自动补入闭包。
 - 目标模块先编译 `rtl/*_pkg.sv`，再编译其余 `rtl/*.sv`/`rtl/*.v`。独立文件/目录模式在没有 manifest 时编译给定文件及同目录 `*_pkg.sv`。
@@ -82,4 +101,6 @@ manifest.semantic > manifest.deps 拓扑推导 > rtl/*.sv（及 .v）回退
 
 `fsk_wb.py doctor --semantic` 为可选附加检查：发现按 `D8` 输出——`unavailable` 为 `WARN`（不报 ERROR、不假装通过），`unresolved` 为 `WARN`，未豁免 `serious` 为 `ERROR`，`review` 为 `INFO`。默认 `doctor` 与 `doctor --strict` 保持零依赖。
 
-Antigravity 编辑后 hook 默认不执行语义检查；设置 `FSK_WB_HOOK_SEMANTIC=1` 且目标存在最近 `.fpga-workbench.json` 时，`post_edit_rtl_hook.py` 会以 8 秒超时调用本引擎，超时、OS 错误或退出码 `3` 时静默跳过；仅追加匹配目标文件的未豁免 `serious` 发现。
+Antigravity 编辑后 hook 默认不执行语义检查；设置 `FSK_WB_HOOK_SEMANTIC=1` 且目标存在最近 `.fpga-workbench.json` 时，`post_edit_rtl_hook.py` 会以 8 秒超时并附带 `--quick` 调用本引擎，超时、OS 错误或退出码 `3` 时静默跳过；仅追加匹配目标文件的未豁免 `serious` 发现。
+
+可选警告项 `inferred-latch`、`shift-count-overflow`、`signed-logical-shift` 与 `range-width-oob` 在运行时先通过 `findFromOptionName` 探测，仅在当前 pyslang 可识别时加入 `setWarningOptions`，避免未来版本选项改名导致启动失败。

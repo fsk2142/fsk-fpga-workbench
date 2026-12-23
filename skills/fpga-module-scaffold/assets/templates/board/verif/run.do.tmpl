@@ -31,7 +31,7 @@ if {[catch {
         vlib [file join $work_root work]
         set inc_flags {}
         foreach d $INC_DIRS { lappend inc_flags "+incdir+$d" }
-        vlog -modelsimini $ini -sv -cover sbcef {*}$inc_flags "+incdir+$verif" "+incdir+[file join $verif cases]" \
+        vlog -modelsimini $ini -sv -cover sbceft {*}$inc_flags "+incdir+$verif" "+incdir+[file join $verif cases]" \
             {*}$sources \
             {*}[lsort [glob -nocomplain -directory [file join $verif models] *.sv]] \
             {*}[lsort [glob -nocomplain -directory [file join $verif cases] *.sv]] \

@@ -29,6 +29,16 @@ if {[catch {
     }
     catch { auto_detect_xpm }
     read_xdc [file join $synth_dir "$top.xdc"]
+    # Optional lint-only fast path (set FSK_SYNTH_LINT_ONLY=1): check syntax/elaboration and exit before OOC synth.
+    if {[info exists ::env(FSK_SYNTH_LINT_ONLY)] && $::env(FSK_SYNTH_LINT_ONLY) eq "1"} {
+        if {[catch {
+            synth_design -lint -part $part -top $top
+        } message]} {
+            puts stderr "Lint-only synthesis failed: $message"
+            exit 1
+        }
+        exit 0
+    }
     synth_design -mode out_of_context -part $part -top $top
     foreach clock_port $clock_ports {
         if {[llength [get_clocks -quiet $clock_port]] != 1} {
@@ -42,10 +52,73 @@ if {[catch {
     catch { report_design_analysis -logic_level_distribution -logic_level_dist_paths 1000 -json [file join $report_dir rda_logic_levels.json] }
     catch { report_design_analysis -complexity -hierarchical_depth 2 -file [file join $report_dir rda_complexity.rpt] }
     catch { report_high_fanout_nets -timing -load_types -max_nets 25 -file [file join $report_dir high_fanout.rpt] }
+    catch { report_high_fanout_nets -timing -load_types -max_nets 25 -format xml -file [file join $report_dir high_fanout.xml] }
+    catch {
+        # Critical paths TSV for the RTL path slicer (valid Vivado Tcl only).
+        set cp_fh [open [file join $report_dir crit_paths.tsv] w]
+        puts $cp_fh "SLACK\tLOGIC_LEVELS\tNETS\tPRIMITIVE_COUNTS\tFILE_NAME\tLINE_NUMBER\tSTART_POINT\tEND_POINT"
+        catch {
+            foreach p [get_timing_paths -max_paths 20 -nworst 1 -sort_by slack] {
+                set cp_slack [get_property -quiet SLACK $p]
+                set cp_levels [get_property -quiet LOGIC_LEVELS $p]
+                set cp_start [get_property -quiet STARTPOINT_PIN $p]
+                set cp_end [get_property -quiet ENDPOINT_PIN $p]
+                set cp_cells {}
+                set cp_seen {}
+                foreach pin [get_pins -of_objects $p -quiet] {
+                    foreach cell [get_cells -of_objects $pin -quiet] {
+                        set cname [get_property -quiet NAME $cell]
+                        if {$cname eq ""} { set cname $cell }
+                        if {[lsearch -exact $cp_seen $cname] < 0} {
+                            lappend cp_seen $cname
+                            lappend cp_cells $cell
+                        }
+                    }
+                }
+                set cp_file ""
+                set cp_line ""
+                set cp_keys [dict create]
+                foreach cell $cp_cells {
+                    set cfile [get_property -quiet FILE_NAME $cell]
+                    set cline [get_property -quiet LINE_NUMBER $cell]
+                    if {$cp_file eq "" && $cfile ne ""} {
+                        set cp_file $cfile
+                        set cp_line $cline
+                    }
+                    set refn [get_property -quiet REF_NAME $cell]
+                    set orign [get_property -quiet ORIG_CELL_NAME $cell]
+                    if {$refn eq ""} { set refn $orign }
+                    if {$refn ne ""} {
+                        if {[dict exists $cp_keys $refn]} {
+                            dict incr cp_keys $refn
+                        } else {
+                            dict set cp_keys $refn 1
+                        }
+                    }
+                }
+                set cp_nets [get_nets -quiet -of_objects $p]
+                set cp_prim ""
+                foreach prim_type {LUT6 LUT5 LUT4 CARRY8 CARRY4 FDRE FDPE FDCE DSP48E2 DSP48E1 RAMB36E2 RAMB18E2 URAM288 MUXF7 MUXF8 SRL16E} {
+                    if {[dict exists $cp_keys $prim_type]} {
+                        if {$cp_prim ne ""} { append cp_prim "," }
+                        append cp_prim "${prim_type}:[dict get $cp_keys $prim_type]"
+                    }
+                }
+                puts $cp_fh "$cp_slack\t$cp_levels\t[llength $cp_nets]\t$cp_prim\t$cp_file\t$cp_line\t$cp_start\t$cp_end"
+            }
+        }
+        close $cp_fh
+    }
     catch { report_control_sets -verbose -file [file join $report_dir control_sets.rpt] }
     catch { report_methodology -file [file join $report_dir methodology.rpt] }
     catch { report_drc -ruledecks {default} -file [file join $report_dir drc.rpt] }
     catch { check_timing -verbose -file [file join $report_dir check_timing.rpt] }
+    # Optional post-synth opt + QoR reports (set FSK_SYNTH_WITH_OPT=1).
+    if {[info exists ::env(FSK_SYNTH_WITH_OPT)] && $::env(FSK_SYNTH_WITH_OPT) eq "1"} {
+        catch { opt_design }
+        catch { report_qor_assessment -file [file join $report_dir qor_assessment.rpt] }
+        catch { report_qor_suggestions -file [file join $report_dir qor_suggestions.rpt] }
+    }
 } message]} {
     puts stderr "OOC synthesis failed: $message"
     exit 1

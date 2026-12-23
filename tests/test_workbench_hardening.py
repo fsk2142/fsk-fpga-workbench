@@ -784,5 +784,79 @@ class WorkbenchHardeningTests(unittest.TestCase):
             self.assertIn("**结论**：PASS", synth_md_caught)
 
 
+    def test_update_verif_anti_false_pass_and_run_do_coverage_flags(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_verif_gate"
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)],
+                check=True,
+            )
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub),
+                 "--name", "m1", "--clock", "i_clk=8"],
+                check=True,
+            )
+            m1 = sub / "m1"
+            summary = sub / "build/m1/verif/summary.json"
+            summary.parent.mkdir(parents=True, exist_ok=True)
+
+            def update(payload):
+                summary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(CLI), "doc", "update-verif", str(m1)],
+                    capture_output=True, text=True, encoding="utf-8",
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return (m1 / "verif/verif.md").read_text(encoding="utf-8")
+
+            # 缺少 status：无 bench 记未运行，有 bench 记 FAIL，绝不默认 PASS
+            self.assertIn("**结论**：未运行", update({"benches": []}))
+            self.assertIn(
+                "**结论**：FAIL",
+                update({"benches": [{"name": "tb_m1", "status": "PASS", "checks": "10", "errors": "0", "warnings": "0"}]}),
+            )
+            # 显式 PASS 但 benches 为空 / bench 非 PASS / bench errors > 0 均覆盖为 FAIL
+            self.assertIn("**结论**：FAIL", update({"status": "PASS", "benches": []}))
+            self.assertIn(
+                "**结论**：FAIL",
+                update({"status": "PASS", "benches": [
+                    {"name": "tb_m1", "status": "FAIL", "checks": "10", "errors": "0", "warnings": "0"},
+                ]}),
+            )
+            self.assertIn(
+                "**结论**：FAIL",
+                update({"status": "PASS", "benches": [
+                    {"name": "tb_m1", "status": "PASS", "checks": "10", "errors": 3, "warnings": 0},
+                ]}),
+            )
+            self.assertIn(
+                "**结论**：PASS",
+                update({"status": "PASS", "benches": [
+                    {"name": "tb_m1", "status": "PASS", "checks": "10", "errors": 0, "warnings": 0},
+                ]}),
+            )
+            for bad_errors in ("3 errors", None, -1, {"count": 1}, "3", 1.5):
+                with self.subTest(errors=bad_errors):
+                    self.assertIn(
+                        "**结论**：FAIL",
+                        update({"status": "PASS", "benches": [
+                            {"name": "tb_m1", "status": "PASS", "checks": "10",
+                             "errors": bad_errors, "warnings": 0},
+                        ]}),
+                    )
+
+            module_run_do = (m1 / "verif/run.do").read_text(encoding="utf-8")
+            self.assertIn("-cover sbceft", module_run_do)
+            self.assertIn("coverage report -cvg -details -output", module_run_do)
+            self.assertNotIn("coverage report -cvg -details -file", module_run_do)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "board", "--subsystem", str(sub),
+                 "--name", "b_prj"],
+                check=True,
+            )
+            board_run_do = (sub / "b_prj/verif/run.do").read_text(encoding="utf-8")
+            self.assertIn("-cover sbceft", board_run_do)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,7 +13,9 @@ description: "补仿真 TB、排查 QuestaSim 报错、看波形或查覆盖率�
 - `tb_<module>_cov.sv`：验证场景命中，记录 covergroup / 断言或显式功能计数。功能覆盖与 UCDB 结构覆盖分别报告。
 - `<module>_tb_common.svh`：共享模型、采样与断言辅助代码。
 - 拆分场景与长期专项探针统一放 `verif/cases/`；专用仿真模型与原语桩放 `verif/models/`；向量生成与比对脚本放 `verif/scripts/`；纯手工静态金标放 `verif/vectors/`。
+- 可复用 SVA 断言与 BFM 头：从本技能 `skills/fpga-verif-flow/assets/sva/*.svh`（`fsk_sva_axis` / `fsk_sva_axi4` / `fsk_sva_axil` / `fsk_sva_cdc`）与 `skills/fpga-verif-flow/assets/bfm/*.svh`（`fsk_bfm_axis` / `fsk_bfm_axi4` / `fsk_bfm_axil`）复制到模块 `verif/models/`，再在 testbench 中按 `include` 引用并例化对应模块；不要把技能目录路径写进模块脚本。
 - `run.do` 与 `run_all.ps1` 强制把 `work/`、`modelsim.ini`、日志、`*.wlf`、`coverage.ucdb`、生成的向量与 `summary.json` 输出到 `../build/<module>/verif/`。
+- 覆盖率汇总使用 QuestaSim 2024.1 支持的 `vcover report -summary -code sbceft -cvg -assert -directive -output "../build/<module>/verif/coverage_summary.rpt" "../build/<module>/verif/coverage.ucdb"`。**QuestaSim 2024.1 不支持 `-totals`**（会报 `vcover-4003` 非法选项），不要使用。随后用 `fsk_wb.py doc update-verif <module> --cov-report "../build/<module>/verif/coverage_summary.rpt" --profile <画像> --strict-cov` 按画像阈值与可选 `verif/cov_waivers.json` 判定达标；阈值不满足或缺少报告时 `--strict-cov` 置结论为 `FAIL`，严禁手抄覆盖率数字。
 - **`modelsim.ini` 只读引用铁律**：严禁修改或复制软件安装目录的 `modelsim.ini`（禁止 `vmap -c` / `file copy`）；必须在 `../build/<module>/verif/modelsim.ini` 仅新建增量配置，以 `others = <QuestaSim>/modelsim.ini` 只读引用软件库，额外映射库仅新增于该增量文件，且所有 `vlog`/`vsim` 显式传 `-modelsimini`。
 
 在模块根目录可用 PowerShell 7 调用 `pwsh -NoProfile -File verif/run_all.ps1`。运行后使用 `fsk_wb.py doc update-verif <module>` 与 `fsk_wb.py doc sync-lint <module> --check` 自动刷新 `verif/verif.md` 与 `spec/lint.md`，严禁手工抄写或编造覆盖率数字。

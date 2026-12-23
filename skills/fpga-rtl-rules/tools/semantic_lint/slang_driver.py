@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 import re
 import sys
@@ -31,6 +32,19 @@ CORE_PROBE_OPTIONS = [
 ]
 
 SUPPRESS_OPTIONS = ["no-empty-output-connection", "no-case-redundant-default"]
+
+# Optional runtime warning options: only enabled when the installed slang
+# resolves the option name, so a future slang renaming cannot break startup.
+OPTIONAL_RUNTIME_OPTIONS = [
+    "range-width-oob",
+    "inferred-latch",
+    "shift-count-overflow",
+    "signed-logical-shift",
+]
+
+PARAM_SWEEP_RE = re.compile(
+    r"^(?:DEPTH|N|NUM_[A-Z0-9_]+|LANES|CHANNELS|BANKS|WAYS|ENTRIES)$"
+)
 
 # Warning options that map to built-in semantic rules M01-M06 (plus M14 range checks).
 ENABLED_WARNING_OPTIONS = [
@@ -64,6 +78,8 @@ OPTION_RULE_MAP = {
     "seq-no-match": "M06",
     "logical-op-parentheses": "M06",
     "range-width-oob": "M14",
+    "shift-count-overflow": "M23",
+    "signed-logical-shift": "M23",
 }
 
 
@@ -136,11 +152,14 @@ def probe_warning_options() -> dict:
 
 def _runtime_warning_options(de) -> list[str]:
     options = list(ENABLED_WARNING_OPTIONS) + list(SUPPRESS_OPTIONS)
-    try:
-        if list(de.findFromOptionName("range-width-oob")):
-            options.append("range-width-oob")
-    except Exception:
-        pass
+    for option in OPTIONAL_RUNTIME_OPTIONS:
+        if option in options:
+            continue
+        try:
+            if list(de.findFromOptionName(option)):
+                options.append(option)
+        except Exception:
+            pass
     return options
 
 
@@ -250,7 +269,160 @@ def _format_diag(de, diag) -> str:
         return str(getattr(diag, "code", ""))
 
 
-def analyze_closure(closure, part_override=None, disable_amd_stubs=False) -> dict:
+def _sweep_candidates(comp, sm, top) -> list[tuple[str, object]]:
+    """Find up to 4 top-module integer/unsigned sweepable parameters."""
+    import pyslang
+    from pyslang.ast import InstanceBodySymbol, ParameterSymbol
+
+    try:
+        root = comp.getRoot()
+    except Exception:
+        return []
+    nodes = []
+    try:
+        root.visit(lambda n: nodes.append(n))
+    except Exception:
+        return []
+    bodies = []
+    seen = set()
+    for node in nodes:
+        if not isinstance(node, InstanceBodySymbol):
+            continue
+        path = str(getattr(node, "hierarchicalPath", ""))
+        if path and path not in seen:
+            seen.add(path)
+            bodies.append(node)
+    target = None
+    if top:
+        for body in bodies:
+            if str(getattr(body, "hierarchicalPath", "")) == str(top):
+                target = body
+                break
+    if target is None:
+        candidates = [
+            body for body in bodies
+            if str(getattr(body, "hierarchicalPath", ""))
+            and not str(body.hierarchicalPath).startswith("$")
+        ]
+        candidates.sort(key=lambda b: str(b.hierarchicalPath).count("."))
+        if candidates:
+            target = candidates[0]
+    if target is None:
+        return []
+    target_path = str(getattr(target, "hierarchicalPath", ""))
+    params = []
+    names = set()
+    body_nodes = []
+    try:
+        target.visit(lambda n: body_nodes.append(n))
+    except Exception:
+        return []
+    for node in body_nodes:
+        if not isinstance(node, ParameterSymbol):
+            continue
+        name = str(getattr(node, "name", ""))
+        if not PARAM_SWEEP_RE.match(name) or name in names:
+            continue
+        ps = getattr(node, "parentScope", None)
+        ci = getattr(ps, "containingInstance", None) if ps is not None else None
+        ci_path = str(getattr(ci, "hierarchicalPath", "")) if ci is not None else ""
+        if ci_path and ci_path != target_path:
+            continue
+        ctype = getattr(getattr(node, "type", None), "canonicalType", None) or getattr(node, "type", None)
+        if ctype is None:
+            continue
+        if (
+            type(ctype).__name__ != "PredefinedIntegerType"
+            and not getattr(ctype, "isPredefinedInteger", False)
+        ):
+            continue
+        names.add(name)
+        params.append((name, _diag_location(sm, getattr(node, "location", None))))
+        if len(params) >= 4:
+            break
+    return params
+
+
+def _sweep_params(closure, comp, sm, target_set, add_finding, initial_findings,
+                  part_override, disable_amd_stubs) -> None:
+    candidates = _sweep_candidates(comp, sm, closure.top)
+    if not candidates:
+        return
+    initial_keys = {
+        (f["rule_id"], str(Path(f["path"]).resolve()), f["line"], f["col"], f["reason"])
+        for f in initial_findings
+    }
+    base_overrides = list(closure.param_overrides or [])
+    for pname, param_loc in candidates:
+        for value in (1, 3):
+            overrides = [
+                item for item in base_overrides
+                if str(item).split("=", 1)[0].strip() != pname
+            ]
+            overrides.append(f"{pname}={value}")
+            sub_closure = copy.copy(closure)
+            sub_closure.param_overrides = overrides
+            try:
+                result = analyze_closure(
+                    sub_closure,
+                    part_override=part_override,
+                    disable_amd_stubs=disable_amd_stubs,
+                    sweep_params=False,
+                    quick=True,
+                )
+            except Exception:
+                continue
+            if not result.get("available", False):
+                continue
+            new_m14 = []
+            new_m05 = []
+            for item in result.get("findings", []):
+                key = (
+                    item["rule_id"],
+                    str(Path(item["path"]).resolve()),
+                    item["line"],
+                    item["col"],
+                    item["reason"],
+                )
+                if key in initial_keys:
+                    continue
+                if item["rule_id"] == "M14":
+                    new_m14.append(item)
+                elif item["rule_id"] == "M05":
+                    new_m05.append(item)
+            errors = list(result.get("unresolved", []) or [])
+            failed = bool(
+                new_m14
+                or new_m05
+                or int(result.get("m05_count", 0) or 0) > 0
+                or errors
+            )
+            if not failed:
+                continue
+            detail = ""
+            loc = param_loc
+            if new_m14:
+                first = new_m14[0]
+                detail = str(first.get("reason", ""))
+                loc = (Path(first["path"]).resolve(), int(first["line"]), int(first["col"]))
+            elif new_m05:
+                first = new_m05[0]
+                detail = str(first.get("reason", ""))
+                loc = (Path(first["path"]).resolve(), int(first["line"]), int(first["col"]))
+            elif errors:
+                detail = str(errors[0])
+            if loc is not None and Path(loc[0]).resolve() not in target_set:
+                loc = param_loc
+            reason = (
+                f"参数边界扫描：覆盖 {pname}={value} 触发新错误"
+                + (f"（{detail[:160]}）" if detail else "")
+                + "；请检查参数极值下的位宽/generate 边界。"
+            )
+            add_finding("M28", loc, reason)
+
+
+def analyze_closure(closure, part_override=None, disable_amd_stubs=False,
+                    sweep_params=False, quick=False) -> dict:
     """Compile and lint one closure. Returns structured findings and status hints."""
     availability = check_pyslang_availability()
     if not availability["available"]:
@@ -497,7 +669,10 @@ def analyze_closure(closure, part_override=None, disable_amd_stubs=False) -> dic
     if m05_count == 0 and not unresolved:
         part = part_override if part_override is not None else closure.part
         try:
-            ast_findings = ast_rules.run_ast_rules(comp, sm, target_files, part, de)
+            ast_findings = ast_rules.run_ast_rules(
+                comp, sm, target_files, part, de, manifest=closure.manifest,
+                quick=quick,
+            )
         except Exception as exc:
             unresolved.append(f"AST 规则执行异常: {type(exc).__name__}: {exc}")
             ast_findings = []
@@ -509,6 +684,15 @@ def analyze_closure(closure, part_override=None, disable_amd_stubs=False) -> dic
                 warning_level=item.get("warning_level", "serious"),
                 status=item.get("status", "warning"),
             )
+
+    if sweep_params and m05_count == 0 and not unresolved:
+        try:
+            _sweep_params(
+                closure, comp, sm, target_set, add_finding, list(findings),
+                part_override, disable_amd_stubs,
+            )
+        except Exception:
+            pass
 
     return {
         "available": True,

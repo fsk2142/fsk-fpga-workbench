@@ -51,6 +51,22 @@ report_drc               -file [file join $RPT_DIR drc_impl.rpt]
 report_clock_interaction -file [file join $RPT_DIR clock_interaction_impl.rpt]
 check_timing -verbose    -file [file join $RPT_DIR check_timing_impl.rpt]
 
+# Release audit reports (isolated catch so older Vivado versions never fail the bitstream flow).
+catch { report_methodology -file [file join $RPT_DIR methodology_impl.rpt] }
+catch { report_cdc -details -file [file join $RPT_DIR cdc_impl.rpt] }
+catch { report_bus_skew -file [file join $RPT_DIR bus_skew_impl.rpt] }
+catch { report_io -format xml -file [file join $RPT_DIR io_impl.xml] }
+catch {
+    set dbg_fp [open [file join $RPT_DIR debug_audit_impl.rpt] w]
+    set dbg_cores [llength [get_debug_cores -quiet]]
+    set mark_debug_nets [llength [get_nets -quiet -hierarchical -filter {MARK_DEBUG == 1}]]
+    set vio_ila_cells [llength [get_cells -quiet -hierarchical -filter {PRIMITIVE_SUBGROUP == VIO || PRIMITIVE_SUBGROUP == ILA}]]
+    puts $dbg_fp "DEBUG_CORES=$dbg_cores"
+    puts $dbg_fp "MARK_DEBUG_NETS=$mark_debug_nets"
+    puts $dbg_fp "VIO_ILA_CELLS=$vio_ila_cells"
+    close $dbg_fp
+}
+
 set impl_dir [get_property DIRECTORY [get_runs impl_1]]
 set bit_src [file join $impl_dir "${TOP}.bit"]
 if {![file isfile $bit_src]} { fail "missing bitstream: $bit_src" }

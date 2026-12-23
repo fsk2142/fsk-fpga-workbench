@@ -192,6 +192,20 @@ def _validate_semantic(semantic, mod_dir: Path) -> tuple[dict, list[str]]:
         errors.append("manifest.semantic.use_amd_stubs 必须是布尔值。")
         use_amd_stubs = True
 
+    rules = None
+    if "rules" in semantic and semantic.get("rules") is not None:
+        raw_rules = semantic.get("rules")
+        if isinstance(raw_rules, str):
+            tokens = [tok.strip() for tok in re.split(r"[,\s]+", raw_rules) if tok.strip()]
+            if tokens:
+                rules = tokens
+        elif isinstance(raw_rules, list) and all(
+            isinstance(item, str) and item.strip() for item in raw_rules
+        ):
+            rules = list(raw_rules)
+        else:
+            errors.append("manifest.semantic.rules 必须是字符串列表或逗号分隔字符串。")
+
     resolved_packages = []
     for item in packages:
         path = (mod_dir / item).resolve()
@@ -221,6 +235,7 @@ def _validate_semantic(semantic, mod_dir: Path) -> tuple[dict, list[str]]:
         "defines": list(dict.fromkeys(defines)),
         "top_params": top_params,
         "use_amd_stubs": use_amd_stubs,
+        "rules": rules,
     }, errors
 
 

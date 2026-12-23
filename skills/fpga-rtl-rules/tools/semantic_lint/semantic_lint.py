@@ -1,4 +1,7 @@
-"""CLI entry point for the opt-in pyslang semantic lint engine (M01-M14)."""
+"""CLI entry point for the opt-in pyslang semantic lint engine.
+
+Covers M01-M28 (Phase 3A: M17/M21-M24/M26-M28; Phase 3B: M15/M16/M18-M20/M25).
+"""
 
 from __future__ import annotations
 
@@ -88,10 +91,123 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/timing-and-architecture.md",
     },
+    "M15": {
+        "title": "预综合加权组合逻辑深度超阈值",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p01_binary_tree.md",
+    },
+    "M16": {
+        "title": "时序模块输出端口组合逻辑锥过深",
+        "warning_level": "info",
+        "pattern_hint": "references/patterns/p01_binary_tree.md",
+    },
+    "M17": {
+        "title": "32 位 int/integer 硬件索引或宽动态移位",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p01_binary_tree.md",
+    },
+    "M18": {
+        "title": "异步时钟域未同步跨时钟域路径",
+        "warning_level": "serious",
+        "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
+    },
+    "M19": {
+        "title": "ASYNC_REG 用法错误（宽总线/组合前级/扇出分裂）",
+        "warning_level": "serious",
+        "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
+    },
+    "M20": {
+        "title": "复位域交叉（RDC）",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p11_multiclock_reset_seq_rdc.md",
+    },
+    "M21": {
+        "title": "异步复位信号由组合逻辑生成（毛刺风险）",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p11_multiclock_reset_seq_rdc.md",
+    },
+    "M22": {
+        "title": "always_comb 未覆盖赋值路径推断锁存器",
+        "warning_level": "serious",
+        "pattern_hint": "references/rules/rtl-constructs.md",
+    },
+    "M23": {
+        "title": "移位溢出/有符号逻辑右移或恒真恒假无符号比较",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p05_div_round_sat.md",
+    },
+    "M24": {
+        "title": "拼接/移位自定宽上下文进位丢失",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p05_div_round_sat.md",
+    },
+    "M25": {
+        "title": "组合 ready/tready 输出未与复位门控",
+        "warning_level": "info",
+        "pattern_hint": "references/patterns/p02_skid_buffer.md",
+    },
+    "M26": {
+        "title": "大阵列组合异步读且未声明分布式 RAM",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p03_bram_prefetch.md",
+    },
+    "M27": {
+        "title": "接口端口缺 modport 或跨实例层次引用",
+        "warning_level": "serious",
+        "pattern_hint": "references/rules/rtl-constructs.md",
+    },
+    "M28": {
+        "title": "参数边界极值扫描触发隐藏错误",
+        "warning_level": "serious",
+        "pattern_hint": "references/timing-and-architecture.md",
+    },
 }
 
 WAIVER_RE = re.compile(r"//\s*WAIVE\[([^\]]+)\]\s*:\s*(.*)$")
 NON_WAIVABLE = {"M05"}
+
+
+def _parse_rules_filter(raw):
+    """Normalize a CLI / manifest rule filter into a set of rule IDs (or None)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        tokens = [tok for tok in re.split(r"[,\s]+", raw.strip()) if tok]
+    elif isinstance(raw, (list, tuple, set)):
+        tokens = [str(tok) for tok in raw]
+    else:
+        raise ValueError("--rules / manifest.semantic.rules 必须是规则 ID 列表或逗号分隔字符串")
+    if not tokens:
+        return None
+    selected = set()
+    for token in tokens:
+        value = str(token).strip().upper()
+        if not value:
+            continue
+        if value in ("ALL", "*"):
+            return None
+        if not re.fullmatch(r"M\d{2}", value):
+            raise ValueError(f"非法语义规则 ID: {token!r}（示例：M01,M15）")
+        if value not in RULE_META:
+            raise ValueError(
+                f"非法语义规则 ID: {token!r}（未知规则 {value}，可用范围 M01-M28）"
+            )
+        selected.add(value)
+    return selected or None
+
+
+def _resolve_rules_filter(args, closures):
+    raw = getattr(args, "rules", None)
+    if raw is not None:
+        return _parse_rules_filter(raw)
+    for closure in closures or []:
+        manifest = getattr(closure, "manifest", None)
+        if not isinstance(manifest, dict):
+            continue
+        semantic = manifest.get("semantic")
+        if isinstance(semantic, dict) and semantic.get("rules") is not None:
+            return _parse_rules_filter(semantic.get("rules"))
+    return None
 
 
 def check_pyslang_availability() -> dict:
@@ -258,12 +374,21 @@ def _build_report(closures, args, root: Path, simulate_unavailable=False) -> dic
     target_files = []
     unavailable_reason = None
     seen_findings = set()
+    try:
+        active_rules = _resolve_rules_filter(args, closures)
+    except ValueError as exc:
+        return _assemble_report(
+            [], [str(exc)], [], [], availability, root, closures, status_override="unresolved"
+        )
 
     for closure in closures:
         result = slang_driver.analyze_closure(
             closure,
             part_override=args.part,
             disable_amd_stubs=args.no_amd_stubs,
+            sweep_params=bool(getattr(args, "sweep_params", False))
+            and not bool(getattr(args, "quick", False)),
+            quick=bool(getattr(args, "quick", False)),
         )
         if not result.get("available", False):
             unavailable_reason = (result.get("availability") or {}).get("reason") or "pyslang 不可用"
@@ -283,6 +408,8 @@ def _build_report(closures, args, root: Path, simulate_unavailable=False) -> dic
             if name not in missing_modules:
                 missing_modules.append(name)
         for item in result.get("findings", []):
+            if active_rules is not None and item["rule_id"] not in active_rules:
+                continue
             key = (
                 item["rule_id"],
                 Path(item["path"]).resolve(),
@@ -447,13 +574,28 @@ def _exit_code_for(report: dict) -> int:
 
 def run_cli(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="可选 pyslang 12.3+ 语义静态检查（M01-M14）。"
+        description="可选 pyslang 12.3+ 语义静态检查（M01-M28）。"
     )
     parser.add_argument("targets", nargs="+", type=Path, help="模块目录、子系统目录或 .sv/.v 文件")
     parser.add_argument("--root", type=Path, default=None, help="报告相对路径基准（工程根）")
     parser.add_argument("--json", action="store_true", help="输出结构化 UTF-8 JSON")
     parser.add_argument("--no-amd-stubs", action="store_true", help="禁用内置 AMD XPM/UNISIM 桩")
     parser.add_argument("--part", default=None, help="覆盖 M08 Versal 判定使用器件型号")
+    parser.add_argument(
+        "--quick",
+        action="store_true",
+        help="快速模式：跳过 M15/M16/M18-M20/M25 与参数边界扫描等慢速扩展检查",
+    )
+    parser.add_argument(
+        "--rules",
+        default=None,
+        help="仅运行指定语义规则（逗号分隔，如 M01,M15；也可在 manifest.semantic.rules 配置）",
+    )
+    parser.add_argument(
+        "--sweep-params",
+        action="store_true",
+        help="按需启用 M28：对顶层整数参数注入 {1, 3} 极值重新展开",
+    )
     parser.add_argument("--simulate-unavailable", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 

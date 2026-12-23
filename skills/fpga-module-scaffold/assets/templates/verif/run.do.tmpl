@@ -51,7 +51,7 @@ close $ini_channel
 set sources [list [file join [file dirname $verif_dir] rtl @@MODULE@@.sv] $test_source]
 set cases_dir [file join $verif_dir cases]
 set extra_sources [lsort [glob -nocomplain -directory $cases_dir *.sv]]
-vlog -modelsimini $ini -sv -cover sbcef "+incdir+$verif_dir" "+incdir+$cases_dir" {*}$sources {*}$extra_sources
+vlog -modelsimini $ini -sv -cover sbceft "+incdir+$verif_dir" "+incdir+$cases_dir" {*}$sources {*}$extra_sources
 set sim_options [list -modelsimini $ini -onfinish stop -voptargs=+acc -t 1fs]
 if {$top eq $coverage_top} {
     lappend sim_options -coverage
@@ -64,6 +64,6 @@ if {[examine -radix unsigned "/$top/test_passed"] ne "1"} {
 }
 if {$top eq $coverage_top} {
     coverage save [file join $report_dir coverage.ucdb]
-    coverage report -cvg -details -file [file join $report_dir coverage.rpt]
+    coverage report -cvg -details -output [file join $report_dir coverage.rpt]
 }
 quit -f -code 0

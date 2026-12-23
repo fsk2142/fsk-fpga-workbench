@@ -10,6 +10,8 @@ import sys
 
 from fsk_wb import CHECK, python_command
 from workbench_hygiene import compute_rtl_sha256, load_manifest
+import workbench_ooc_gate
+import workbench_cov_parser
 
 
 def _extract_util_metric(text: str, labels: tuple[str, ...]) -> str | None:
@@ -31,6 +33,7 @@ def parse_utilization_report(path: Path):
         "latch": _extract_util_metric(text, ("Register as Latch",)) or "-",
         "bram": _extract_util_metric(text, ("Block RAM Tile",)) or "-",
         "dsp": _extract_util_metric(text, ("DSPs", "DSP")) or "-",
+        "uram": _extract_util_metric(text, ("URAM", "URAM288")) or "-",
     }
 
 
@@ -263,6 +266,348 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
     return detail
 
 
+def parse_methodology_report(path: Path):
+    """Parse methodology_impl.rpt severity counts (Error / Critical Warning / Warning)."""
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    counts = {"error": 0, "critical": 0, "warning": 0}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        severity = None
+        for cell in cells:
+            low = cell.lower()
+            if low == "error":
+                severity = "error"
+                break
+            if low == "critical warning":
+                severity = "critical"
+                break
+            if low == "warning":
+                severity = "warning"
+                break
+        if severity is None:
+            continue
+        num = None
+        for cell in reversed(cells):
+            if cell.isdigit():
+                num = int(cell)
+                break
+        if num is None:
+            continue
+        counts[severity] += num
+    return {"error": counts["error"], "critical": counts["critical"], "warning": counts["warning"]}
+
+
+_CDC_COLUMN_LABELS = ("endpoints", "safe", "unsafe", "unknown")
+
+
+def _cdc_header_columns(line: str):
+    """Return ``(columns, style)`` when line is a Vivado report_cdc header."""
+    stripped = line.strip()
+    if not stripped:
+        return None
+    if "|" in stripped:
+        columns = [c.strip() for c in stripped.strip("|").split("|")]
+        lowered = [c.lower() for c in columns]
+        if all(any(label == cell for cell in lowered) for label in _CDC_COLUMN_LABELS):
+            return columns, "pipe"
+        return None
+    columns = [c.strip() for c in re.split(r"\s{2,}", stripped) if c.strip()]
+    lowered = [c.lower() for c in columns]
+    if all(any(label == cell for cell in lowered) for label in _CDC_COLUMN_LABELS):
+        return columns, "ws"
+    tokens = stripped.split()
+    merged = []
+    idx = 0
+    while idx < len(tokens):
+        if (
+            idx + 1 < len(tokens)
+            and tokens[idx].lower() == "no"
+            and tokens[idx + 1].lower() == "async_reg"
+        ):
+            merged.append("No ASYNC_REG")
+            idx += 2
+            continue
+        merged.append(tokens[idx])
+        idx += 1
+    lowered_tokens = [token.lower() for token in merged]
+    if all(label in lowered_tokens for label in _CDC_COLUMN_LABELS):
+        return merged, "ws_token"
+    return None
+
+
+def _cdc_int(token) -> int | None:
+    if token is None:
+        return None
+    text = str(token).strip().replace(",", "")
+    if re.fullmatch(r"\d+", text):
+        return int(text)
+    return None
+
+
+def _parse_cdc_columns(text: str):
+    """Sum the Unsafe/Unknown columns of real Vivado columnar report_cdc tables."""
+    lines = text.splitlines()
+    for header_idx, line in enumerate(lines):
+        header = _cdc_header_columns(line)
+        if header is None:
+            continue
+        columns, style = header
+        lowered = [c.lower() for c in columns]
+        unsafe_col = lowered.index("unsafe")
+        unknown_col = lowered.index("unknown")
+        use_tail = style in ("ws", "ws_token")
+        unsafe_tail = len(lowered) - unsafe_col if use_tail else None
+        unknown_tail = len(lowered) - unknown_col if use_tail else None
+        unsafe_total = 0
+        unknown_total = 0
+        data_rows = 0
+        for row_line in lines[header_idx + 1:]:
+            stripped = row_line.strip()
+            if not stripped:
+                break
+            if stripped.startswith(("+", "-", "=")):
+                continue
+            if style == "pipe":
+                if "|" not in stripped:
+                    break
+                cells = [c.strip() for c in stripped.strip("|").split("|")]
+            else:
+                if "|" in stripped:
+                    break
+                if style == "ws":
+                    cells = [c.strip() for c in re.split(r"\s{2,}", stripped) if c.strip()]
+                else:
+                    cells = stripped.split()
+            if cells and all(re.fullmatch(r"[-:=+ ]*", cell or "") for cell in cells):
+                continue
+            if _cdc_header_columns(row_line) is not None:
+                break
+
+            def pick(index, tail):
+                try:
+                    if tail is not None:
+                        return cells[-tail]
+                    return cells[index]
+                except IndexError:
+                    return None
+
+            unsafe_val = _cdc_int(pick(unsafe_col, unsafe_tail))
+            unknown_val = _cdc_int(pick(unknown_col, unknown_tail))
+            if unsafe_val is None or unknown_val is None:
+                break
+            unsafe_total += unsafe_val
+            unknown_total += unknown_val
+            data_rows += 1
+        if data_rows == 0:
+            # 仅表头无数据行时回退到键值解析，避免把截断报告误判成 0/0 PASS。
+            return None
+        return unsafe_total, unknown_total
+    return None
+
+
+def parse_cdc_report(path: Path):
+    """Parse cdc_impl.rpt Unsafe / Unknown crossing counts."""
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+
+    columnar = _parse_cdc_columns(text)
+    if columnar is not None:
+        unsafe, unknown = columnar
+    else:
+        def _count(label: str):
+            patterns = (
+                rf"(?im)^\s*\|\s*{label}[^|\n]*\|\s*(\d+)\s*\|",
+                rf"(?im)^\s*{label}[^:|\n]*[:|]\s*(\d+)\b",
+                rf"(?i)\b(\d+)\s+{label}\b",
+                rf"(?i)\b{label}\s*(?:crossings?)?\s*[:=]?\s*(\d+)\b",
+            )
+            for pattern in patterns:
+                match = re.search(pattern, text)
+                if match:
+                    return int(match.group(1))
+            return None
+
+        unsafe = _count("Unsafe")
+        unknown = _count("Unknown")
+    failing = (unsafe is not None and unsafe > 0) or (unknown is not None and unknown > 0)
+    return {
+        "unsafe": unsafe,
+        "unknown": unknown,
+        "verdict": "FAIL" if failing or unsafe is None or unknown is None else "PASS",
+    }
+
+
+def parse_bus_skew_report(path: Path):
+    """Parse bus_skew_impl.rpt failing endpoint count."""
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    patterns = (
+        r"(?i)Failing\s+Endpoints\s*[:|]\s*(\d+)",
+        r"(?i)\|\s*Failing\s+Endpoints\s*\|\s*(\d+)\s*\|",
+        r"(?i)(\d+)\s+failing\s+endpoints?",
+        r"(?i)(\d+)\s+VIOLATED\b",
+        r"(?i)\|\s*(\d+)\s*\|\s*VIOLATED\s*\|",
+    )
+    failing = None
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if match:
+            failing = int(match.group(1))
+            break
+    if failing is None:
+        violated = len(
+            re.findall(r"\bVIOLATED\b", text)
+        )
+        if violated:
+            failing = violated
+        elif re.search(r"(?i)all\s+(?:user\s+specified\s+)?(?:timing\s+)?constraints\s+are\s+met", text):
+            failing = 0
+    if failing is None:
+        return {"failing": None, "verdict": "FAIL"}
+    return {"failing": failing, "verdict": "FAIL" if failing > 0 else "PASS"}
+
+
+def parse_io_xml_report(path: Path):
+    """Validate io_impl.xml is well-formed XML and count approximate IO entries."""
+    if not path.is_file():
+        return None
+    try:
+        import xml.etree.ElementTree as ET
+        root = ET.parse(str(path)).getroot()
+    except Exception as exc:
+        return {"valid": False, "ports": 0, "verdict": "FAIL", "reason": str(exc)}
+    ports = 0
+    for elem in root.iter():
+        tag = str(getattr(elem, "tag", "")).split("}")[-1].lower()
+        if tag in ("port", "io", "pin", "ioport", "port_info"):
+            ports += 1
+    return {"valid": True, "ports": ports, "verdict": "PASS"}
+
+
+_DEBUG_AUDIT_KEYS = ("DEBUG_CORES", "MARK_DEBUG_NETS", "VIO_ILA_CELLS")
+
+
+def parse_debug_audit_report(path: Path):
+    """Parse debug_audit_impl.rpt keyed counters."""
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    values = {}
+    for key in _DEBUG_AUDIT_KEYS:
+        match = re.search(rf"(?m)^\s*{key}\s*[=:]\s*(\d+)\b", text)
+        if match is None:
+            match = re.search(rf"\b{key}\s*[=:]\s*(\d+)\b", text)
+        values[key] = int(match.group(1)) if match else None
+    ok = all(values[key] == 0 for key in _DEBUG_AUDIT_KEYS)
+    return {
+        "values": values,
+        "verdict": "PASS" if ok else "FAIL",
+    }
+
+
+def evaluate_release_audit(reports_dir: Path) -> dict:
+    """Evaluate the opt-in ``update-impl --release`` audit gates."""
+    reports_dir = Path(reports_dir)
+    checks = []
+    failures = []
+
+    methodology_path = reports_dir / "methodology_impl.rpt"
+    methodology = parse_methodology_report(methodology_path)
+    if methodology is None:
+        failures.append("缺少必需发布报告 methodology_impl.rpt")
+        checks.append({"name": "methodology", "verdict": "FAIL", "detail": "missing"})
+    else:
+        ok = methodology["error"] == 0 and methodology["critical"] == 0
+        if not ok:
+            failures.append(
+                f"methodology_impl.rpt 存在 Error={methodology['error']} / Critical Warning={methodology['critical']}"
+            )
+        checks.append({
+            "name": "methodology",
+            "verdict": "PASS" if ok else "FAIL",
+            "detail": f"Error={methodology['error']} Critical={methodology['critical']} Warning={methodology['warning']}",
+        })
+
+    cdc_path = reports_dir / "cdc_impl.rpt"
+    cdc = parse_cdc_report(cdc_path)
+    if cdc is None:
+        failures.append("缺少必需发布报告 cdc_impl.rpt")
+        checks.append({"name": "cdc", "verdict": "FAIL", "detail": "missing"})
+    else:
+        ok = cdc["verdict"] == "PASS"
+        if not ok:
+            failures.append(
+                f"cdc_impl.rpt 未通过（Unsafe={cdc['unsafe']} Unknown={cdc['unknown']}，要求 0/0）"
+            )
+        checks.append({
+            "name": "cdc",
+            "verdict": "PASS" if ok else "FAIL",
+            "detail": f"Unsafe={cdc['unsafe']} Unknown={cdc['unknown']}",
+        })
+
+    skew_path = reports_dir / "bus_skew_impl.rpt"
+    skew = parse_bus_skew_report(skew_path)
+    if skew is None:
+        failures.append("缺少必需发布报告 bus_skew_impl.rpt")
+        checks.append({"name": "bus_skew", "verdict": "FAIL", "detail": "missing"})
+    else:
+        ok = skew["verdict"] == "PASS"
+        if not ok:
+            failures.append(f"bus_skew_impl.rpt 未通过（failing={skew['failing']}）")
+        checks.append({
+            "name": "bus_skew",
+            "verdict": "PASS" if ok else "FAIL",
+            "detail": f"failing={skew['failing']}",
+        })
+
+    io_path = reports_dir / "io_impl.xml"
+    io_info = parse_io_xml_report(io_path)
+    if io_info is None:
+        failures.append("缺少必需发布报告 io_impl.xml")
+        checks.append({"name": "io", "verdict": "FAIL", "detail": "missing"})
+    else:
+        ok = io_info["verdict"] == "PASS"
+        if not ok:
+            failures.append(f"io_impl.xml 非法或不可解析：{io_info.get('reason', '')}")
+        checks.append({
+            "name": "io",
+            "verdict": "PASS" if ok else "FAIL",
+            "detail": f"valid={io_info['valid']} ports={io_info.get('ports', 0)}",
+        })
+
+    debug_path = reports_dir / "debug_audit_impl.rpt"
+    debug = parse_debug_audit_report(debug_path)
+    if debug is None:
+        failures.append("缺少必需发布报告 debug_audit_impl.rpt")
+        checks.append({"name": "debug_audit", "verdict": "FAIL", "detail": "missing"})
+    else:
+        ok = debug["verdict"] == "PASS"
+        values = debug["values"]
+        detail = " ".join(f"{key}={values[key]}" for key in _DEBUG_AUDIT_KEYS)
+        if not ok:
+            failures.append(f"debug_audit_impl.rpt 未清零（要求 DEBUG_CORES/MARK_DEBUG_NETS/VIO_ILA_CELLS=0：{detail}）")
+        checks.append({
+            "name": "debug_audit",
+            "verdict": "PASS" if ok else "FAIL",
+            "detail": detail,
+        })
+
+    return {
+        "verdict": "FAIL" if failures else "PASS",
+        "checks": checks,
+        "failures": failures,
+    }
+
+
 def _clock_desc(module: Path, manifest: dict | None) -> str:
     clocks = (manifest or {}).get("clocks")
     if isinstance(clocks, dict) and clocks:
@@ -294,6 +639,25 @@ def cmd_update_synth(args) -> int:
     ooc_audit = parse_ooc_audit_findings(reports_dir, log_path)
     if ooc_audit["alerts"]:
         print(f"[WARN] OOC 左移审计发现需核查项: {'; '.join(ooc_audit['alerts'])}", file=sys.stderr)
+
+    ooc_gate = None
+    if getattr(args, "ooc_gate", False):
+        try:
+            ooc_gate = workbench_ooc_gate.evaluate_module_ooc(
+                module=module,
+                manifest=manifest,
+                timing=timing,
+                util=util,
+                part=args.part or manifest.get("part"),
+            )
+        except Exception as exc:
+            ooc_gate = {
+                "verdict": "FAIL",
+                "summary_parts": [f"OOC 量化门禁执行异常：{type(exc).__name__}: {exc}"],
+                "alerts": [f"OOC 量化门禁执行异常：{type(exc).__name__}: {exc}"],
+            }
+        if ooc_gate.get("alerts"):
+            print(f"[WARN] OOC 量化门禁告警: {'; '.join(ooc_gate['alerts'])}", file=sys.stderr)
 
     out_path = module / "synth/synth.md"
     preserved_synth = _extract_tail_sections(out_path, ("## 3. CDC 与告警说明", "## 4. 阶段限制"))
@@ -354,10 +718,14 @@ def cmd_update_synth(args) -> int:
         )
         gate_val = f"`{err_cnt} / {cw_cnt} / {warn_cnt} / {fail_total} ({timing['setup_tot']})`"
 
+    if ooc_gate is not None and ooc_gate.get("verdict") == "FAIL":
+        status = "FAIL"
+
     existing_sec3 = preserved_synth.get("## 3. CDC 与告警说明", "")
     existing_body = re.sub(r"^## 3\. CDC 与告警说明\s*", "", existing_sec3).strip()
     if existing_body and not any(ph in existing_body for ph in ("未运行", "待运行", "待补充")):
         cleaned_body = re.sub(r"(?:\r?\n)*-\s*\*\*OOC 左移审计\*\*：[^\n]*", "", existing_body).strip()
+        cleaned_body = re.sub(r"(?:\r?\n)*## 3\.1 OOC 量化门禁[\s\S]*$", "", cleaned_body).strip()
         sec3_block = f"## 3. CDC 与告警说明\n\n{cleaned_body}"
     else:
         if cdc_path.is_file():
@@ -371,6 +739,14 @@ def cmd_update_synth(args) -> int:
         sec3_block = f"## 3. CDC 与告警说明\n\n{cdc_note}"
     if ooc_audit["summary_parts"]:
         sec3_block += "\n\n- **OOC 左移审计**：" + "；".join(ooc_audit["summary_parts"]) + "。"
+    if ooc_gate is not None:
+        gate_summary = "；".join(ooc_gate.get("summary_parts") or []) or "无可用量化报告"
+        sec3_block += (
+            f"\n\n## 3.1 OOC 量化门禁\n\n"
+            f"- **量化门禁结论**：{ooc_gate.get('verdict', 'SKIP')} ｜ {gate_summary}。"
+        )
+        if ooc_gate.get("alerts"):
+            sec3_block += "\n- **量化门禁告警**：" + "；".join(ooc_gate["alerts"]) + "。"
 
     util_link = "[utilization.rpt](reports/utilization.rpt)" if (reports_dir / "utilization.rpt").is_file() else "-"
     tim_link = "[timing_summary.rpt](reports/timing_summary.rpt)" if (reports_dir / "timing_summary.rpt").is_file() else "-"
@@ -441,6 +817,12 @@ def cmd_update_impl(args) -> int:
         else:
             chk_val = "`- / - / -`"
 
+    release_audit = None
+    if getattr(args, "release", False):
+        release_audit = evaluate_release_audit(reports_dir)
+        if release_audit["verdict"] != "PASS":
+            status = "FAIL"
+
     util_link = "[utilization_impl.rpt](reports/utilization_impl.rpt)" if util_path.is_file() else "-"
     tim_link = "[timing_summary_impl.rpt](reports/timing_summary_impl.rpt)" if tim_path.is_file() else "-"
     chk_links = []
@@ -456,6 +838,21 @@ def cmd_update_impl(args) -> int:
         "## 3. 交付产物",
         f"## 3. 交付产物\n\n- 比特流：`bit/{top}.bit`\n- 调试探针：`bit/{top}.ltx`",
     )
+    release_block = ""
+    if release_audit is not None:
+        check_details = "；".join(
+            f"{c['name']}={c['verdict']}({c['detail']})" for c in release_audit["checks"]
+        )
+        release_block = (
+            f"\n- **Release 审计**：{release_audit['verdict']}"
+            + (f" ｜ {check_details}" if check_details else "")
+            + (
+                "\n- **Release 失败原因**：" + "；".join(release_audit["failures"])
+                if release_audit.get("failures")
+                else ""
+            )
+            + "\n"
+        )
 
     content = (
         f"# {board.name} — 板级综合与实现基线\n\n"
@@ -471,7 +868,8 @@ def cmd_update_impl(args) -> int:
         "| --- | --- | --- | --- |\n"
         f"| 资源 | LUT / FF / Latch / BRAM / DSP | {res_val} | {util_link} |\n"
         f"| 时序 | WNS / TNS / WHS / THS / WPWS | {tim_val} | {tim_link} |\n"
-        f"| 检查 | DRC (Error / Critical / Warning) / 时钟交互 / check_timing | {chk_val} | {chk_link_str} |\n\n"
+        f"| 检查 | DRC (Error / Critical / Warning) / 时钟交互 / check_timing | {chk_val} | {chk_link_str} |\n"
+        f"{release_block}\n"
         f"{sec3}\n"
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -514,12 +912,41 @@ def cmd_update_verif(args) -> int:
             raise ValueError(f"{summary_path} 不是有效的 JSON 文件: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError(f"{summary_path} 根节点不是 JSON 对象，无法解析仿真结果。")
-        status = data.get("status", "PASS")
-        run_date = data.get("date", date.today().isoformat())
-        tool = data.get("tool", "QuestaSim 2024.1 / vcover 2024.02")
         benches = data.get("benches", [])
         if not isinstance(benches, list) or any(not isinstance(b, dict) for b in benches):
             raise ValueError(f"{summary_path} 的 benches 字段必须为对象数组。")
+        raw_status = data.get("status")
+        if raw_status is None or not str(raw_status).strip():
+            # 缺少显式结论时绝不默认 PASS：无 bench 记为未运行，否则判 FAIL。
+            status = "未运行" if not benches else "FAIL"
+        else:
+            status = str(raw_status).strip()
+        if status.upper() == "PASS":
+            bench_ok = bool(benches)
+            if bench_ok:
+                for b in benches:
+                    if str(b.get("status", "")).strip().upper() != "PASS":
+                        bench_ok = False
+                        break
+                    # Fail-closed: errors present must be a non-negative integer == 0.
+                    if "errors" in b:
+                        errors_val = b.get("errors")
+                        errors_zero = False
+                        if not isinstance(errors_val, bool) and errors_val is not None:
+                            if isinstance(errors_val, int):
+                                errors_zero = errors_val == 0
+                            elif isinstance(errors_val, float):
+                                errors_zero = errors_val.is_integer() and errors_val == 0
+                            elif isinstance(errors_val, str):
+                                text = errors_val.strip()
+                                errors_zero = text.isdigit() and int(text) == 0
+                        if not errors_zero:
+                            bench_ok = False
+                            break
+            if not bench_ok:
+                status = "FAIL"
+        run_date = data.get("date", date.today().isoformat())
+        tool = data.get("tool", "QuestaSim 2024.1 / vcover 2024.02")
         func_cov = data.get("functional_coverage", "-")
         code_cov = data.get("structural_coverage", "-")
     else:
@@ -532,6 +959,77 @@ def cmd_update_verif(args) -> int:
         ]
         func_cov = "未运行"
         code_cov = "未运行"
+
+    cov_eval = None
+    cov_extra = ""
+    cov_report = getattr(args, "cov_report", None)
+    strict_cov = bool(getattr(args, "strict_cov", False))
+    if cov_report is not None:
+        manifest = load_manifest(module) or {}
+        profile = getattr(args, "profile", None) or manifest.get("profile") or "CTRL_FSM"
+        waivers_path = getattr(args, "waivers", None)
+        if waivers_path is None:
+            default_waivers = module / "verif/cov_waivers.json"
+            if default_waivers.is_file():
+                waivers_path = default_waivers
+        cov_path = Path(cov_report)
+        if cov_path.is_file():
+            try:
+                cov_eval = workbench_cov_parser.parse_and_evaluate(
+                    cov_path, profile=profile, waivers=waivers_path
+                )
+            except ValueError as exc:
+                cov_eval = {
+                    "profile": str(profile),
+                    "verdict": "FAIL",
+                    "checks": [],
+                    "total_coverage": None,
+                    "failures": [str(exc)],
+                }
+            if strict_cov and cov_eval.get("verdict") != "PASS":
+                status = "FAIL"
+            summary_text = workbench_cov_parser.format_coverage_summary(cov_eval)
+            if cov_eval.get("verdict") == "FAIL" and not cov_eval.get("checks"):
+                summary_text = "未运行（覆盖率报告不可解析）"
+            code_cov = f"{summary_text}（画像 {cov_eval.get('profile')}：{cov_eval.get('verdict')}）"
+        else:
+            cov_eval = {
+                "profile": workbench_cov_parser.normalize_profile(profile),
+                "verdict": "FAIL",
+                "checks": [],
+                "total_coverage": None,
+                "failures": [f"缺少覆盖率报告: {cov_path}"],
+            }
+            if strict_cov:
+                status = "FAIL"
+            code_cov = "未运行（缺少覆盖率报告）"
+    elif strict_cov:
+        manifest = load_manifest(module) or {}
+        profile = getattr(args, "profile", None) or manifest.get("profile") or "CTRL_FSM"
+        cov_eval = {
+            "profile": workbench_cov_parser.normalize_profile(profile),
+            "verdict": "FAIL",
+            "checks": [],
+            "total_coverage": None,
+            "failures": ["--strict-cov 未提供 --cov-report"],
+        }
+        status = "FAIL"
+        code_cov = "未运行（缺少覆盖率报告）"
+
+    if cov_eval is not None:
+        cov_lines = [
+            f"- **覆盖率画像**：{cov_eval.get('profile')} 结论 {cov_eval.get('verdict')}"
+        ]
+        for check in cov_eval.get("checks", []):
+            mark = "WAIVED" if check.get("waived") else ("PASS" if check.get("pass") else "FAIL")
+            cov_val = "-" if check.get("coverage") is None else f"{float(check['coverage']):.2f}%"
+            cov_lines.append(
+                f"  - [{mark}] {check['metric']}：{cov_val}（阈值 {float(check['threshold']):.2f}%）"
+                + (f" ｜ 豁免理由：{check['waiver_reason']}" if check.get("waived") and check.get("waiver_reason") else "")
+            )
+        for failure in cov_eval.get("failures", []):
+            cov_lines.append(f"  - 失败原因：{failure}")
+        cov_extra = "\n".join(cov_lines) + "\n"
 
     rows = []
     for b in benches:
@@ -565,7 +1063,8 @@ def cmd_update_verif(args) -> int:
         f"{bench_table}\n\n"
         "## 3. 覆盖率汇总\n\n"
         f"- **功能覆盖**：{func_cov}\n"
-        f"- **结构覆盖**：{code_cov}\n\n"
+        f"- **结构覆盖**：{code_cov}\n"
+        f"{cov_extra}\n"
         f"{sec4}\n\n"
         f"{sec5}\n"
     )
@@ -777,6 +1276,11 @@ def main(argv=None) -> int:
     p_synth.add_argument("--clocks", default=None)
     p_synth.add_argument("--date", default=None)
     p_synth.add_argument("--log", type=Path, default=None)
+    p_synth.add_argument(
+        "--ooc-gate",
+        action="store_true",
+        help="启用 Vivado 2025.2 OOC 量化门禁（时序校准/Control Set/高扇出/复杂度/期望资源）",
+    )
 
     p_impl = sub.add_parser("update-impl", help="解析板级实现报告并覆写 doc/impl.md")
     p_impl.add_argument("board", type=Path)
@@ -784,10 +1288,28 @@ def main(argv=None) -> int:
     p_impl.add_argument("--tool", default=None)
     p_impl.add_argument("--clocks", default=None)
     p_impl.add_argument("--date", default=None)
+    p_impl.add_argument(
+        "--release",
+        action="store_true",
+        help="启用发布审计（methodology/cdc/bus_skew/io/debug_audit，缺失或未通过即 FAIL）",
+    )
 
     p_verif = sub.add_parser("update-verif", help="读取 summary.json 并覆写 verif/verif.md")
     p_verif.add_argument("module", type=Path)
     p_verif.add_argument("--summary", type=Path, default=None)
+    p_verif.add_argument(
+        "--cov-report",
+        type=Path,
+        default=None,
+        help="QuestaSim 2024.1 vcover report -summary 输出文件",
+    )
+    p_verif.add_argument(
+        "--strict-cov",
+        action="store_true",
+        help="覆盖率画像不达标或缺少报告时强制 FAIL",
+    )
+    p_verif.add_argument("--profile", default=None, help="覆盖率画像：CTRL_FSM/BUS_PROTO/DATAPATH/MEM_FIFO/CDC_RDC")
+    p_verif.add_argument("--waivers", type=Path, default=None, help="覆盖率豁免文件（默认 verif/cov_waivers.json）")
 
     p_lint = sub.add_parser("sync-lint", help="汇总质量快照并覆写 spec/lint.md")
     p_lint.add_argument("module", type=Path)

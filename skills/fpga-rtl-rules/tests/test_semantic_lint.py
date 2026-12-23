@@ -1,4 +1,4 @@
-"""Unit and integration tests for the opt-in pyslang semantic lint engine (M01-M14)."""
+"""Unit and integration tests for the opt-in pyslang semantic lint engine (M01-M28)."""
 
 from contextlib import redirect_stdout
 from io import StringIO
@@ -1908,6 +1908,885 @@ endmodule
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         issues = json.loads(proc.stdout)["issues"]
         self.assertTrue(any(i["code"] == "D8" and i["severity"] == "ERROR" and "M01" in i["message"] for i in issues), issues)
+
+
+class SemanticRuleM17M28Tests(SemanticLintTestBase):
+    def test_m17_int_index_comparison_and_dynamic_wide_shift(self):
+        self.assert_rule_positive(
+            """module top(input logic [7:0] i_a, output logic [7:0] o_q);
+    logic [7:0] mem [0:7];
+    int idx;
+    always_comb begin
+        o_q = mem[idx];
+    end
+endmodule
+""",
+            "M17",
+        )
+        self.assert_rule_positive(
+            """module top(input logic i_clk, input logic i_a, output logic o_q);
+    integer cnt;
+    always_ff @(posedge i_clk) begin
+        if (cnt < 4) o_q <= 1'b1;
+        else o_q <= 1'b0;
+    end
+endmodule
+""",
+            "M17",
+        )
+        self.assert_rule_positive(
+            """module top(input logic [63:0] i_a, input logic [5:0] i_sh, output logic [63:0] o_q);
+    assign o_q = i_a << i_sh;
+endmodule
+""",
+            "M17",
+        )
+        self.assert_rule_negative(
+            """module top(input logic [7:0] i_a, output logic [7:0] o_q);
+    logic [7:0] mem [0:7];
+    always_comb begin
+        o_q = 8'd0;
+        for (int i = 0; i < 8; i++) begin
+            o_q[i] = mem[i][0] ^ i_a[i];
+        end
+    end
+endmodule
+""",
+            "M17",
+        )
+
+    def test_m21_async_reset_combinational_driver(self):
+        self.assert_rule_positive(
+            """module top(input logic i_clk, input logic i_rst_n, input logic i_soft_clr,
+          input logic [7:0] i_a, output logic [7:0] o_q);
+    logic arst_n;
+    assign arst_n = i_rst_n & ~i_soft_clr;
+    always_ff @(posedge i_clk or negedge arst_n) begin
+        if (!arst_n) o_q <= '0;
+        else o_q <= i_a;
+    end
+endmodule
+""",
+            "M21",
+        )
+        self.assert_rule_negative(
+            """module top(input logic i_clk, input logic i_rst_n, input logic [7:0] i_a, output logic [7:0] o_q);
+    always_ff @(posedge i_clk or negedge i_rst_n) begin
+        if (!i_rst_n) o_q <= '0;
+        else o_q <= i_a;
+    end
+endmodule
+""",
+            "M21",
+        )
+
+    def test_m22_inferred_latch_from_analysis_manager(self):
+        self.assert_rule_positive(
+            """module top(input logic i_a, output logic o_q);
+    always_comb begin
+        if (i_a) o_q = 1'b1;
+    end
+endmodule
+""",
+            "M22",
+        )
+        self.assert_rule_negative(
+            """module top(input logic i_a, output logic o_q);
+    always_comb begin
+        if (i_a) o_q = 1'b1;
+        else o_q = 1'b0;
+    end
+endmodule
+""",
+            "M22",
+        )
+
+    def test_m23_signed_logical_shift_shift_overflow_and_tautological_compare(self):
+        self.assert_rule_positive(
+            """module top(input logic signed [7:0] i_a, output logic signed [7:0] o_y);
+    assign o_y = i_a >> 1;
+endmodule
+""",
+            "M23",
+        )
+        self.assert_rule_positive(
+            """module top(input logic [7:0] i_a, output logic [7:0] o_y);
+    localparam logic [7:0] C = 8'd1 << 9;
+    assign o_y = i_a ^ C;
+endmodule
+""",
+            "M23",
+        )
+        self.assert_rule_positive(
+            """module top(input logic [7:0] i_a, output logic o_y);
+    assign o_y = (i_a < 8'd0) | (i_a >= 16'd256);
+endmodule
+""",
+            "M23",
+        )
+        self.assert_rule_negative(
+            """module top #(parameter int P = 4) (input logic [7:0] i_a, output logic o_y, output logic o_z);
+    assign o_y = (i_a < 8'd10) && (P <= 1);
+    assign o_z = (i_a == 8'd0);
+endmodule
+""",
+            "M23",
+        )
+
+    def test_m24_self_determined_carry_loss_only(self):
+        self.assert_rule_positive(
+            """module top(input logic [7:0] i_a, input logic [7:0] i_b,
+          output logic [8:0] o_y, output logic [7:0] o_z);
+    assign o_y = {1'b0, i_a + i_b};
+    assign o_z = (i_a + i_b) >> 1;
+endmodule
+""",
+            "M24",
+        )
+        self.assert_rule_negative(
+            """module top(input logic [7:0] i_a, input logic [7:0] i_b, input logic [8:0] i_c,
+          output logic o_y);
+    assign o_y = ((i_a + i_b) == i_c);
+endmodule
+""",
+            "M24",
+        )
+
+    def test_m26_large_array_comb_read_distributed_negative(self):
+        self.assert_rule_positive(
+            """module top(input logic [7:0] i_a, output logic [7:0] o_y);
+    logic [7:0] mem [0:511];
+    assign o_y = mem[i_a];
+endmodule
+""",
+            "M26",
+        )
+        self.assert_rule_negative(
+            """module top(input logic [7:0] i_a, output logic [7:0] o_y);
+    (* ram_style = "distributed" *) logic [7:0] mem [0:511];
+    assign o_y = mem[i_a];
+endmodule
+""",
+            "M26",
+        )
+
+    def test_m27_bare_interface_and_cross_instance_hierarchy(self):
+        self.assert_rule_positive(
+            """interface bus_if(input logic clk);
+    logic [7:0] data;
+    modport slave(input data, input clk);
+endinterface
+module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_y, bus_if raw_if);
+    assign o_y = i_a;
+endmodule
+""",
+            "M27",
+        )
+        self.assert_rule_positive(
+            """module sub(input logic clk, input logic a, output logic internal_sig);
+    assign internal_sig = a;
+endmodule
+module top(input logic i_clk, input logic i_a, output logic o_y);
+    sub u_sub(.clk(i_clk), .a(i_a), .internal_sig());
+    assign o_y = u_sub.internal_sig;
+endmodule
+""",
+            "M27",
+        )
+        self.assert_rule_negative(
+            """package my_pkg;
+    localparam int MAGIC = 5;
+    typedef struct packed { logic [3:0] a; } s_t;
+endpackage
+interface bus_if(input logic clk);
+    logic [7:0] data;
+    modport slave(input data, input clk);
+endinterface
+module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_y, bus_if.slave s_bus);
+    import my_pkg::*;
+    s_t st;
+    assign o_y = s_bus.data ^ {4'd0, st.a} ^ my_pkg::MAGIC[7:0];
+endmodule
+""",
+            "M27",
+        )
+
+    def test_m28_sweep_params_and_quick_skip(self):
+        code = """module top #(parameter int DEPTH = 8, parameter int AW = $clog2(DEPTH))
+          (input logic i_clk, output logic [AW:0] o_q);
+    assign o_q = '0;
+endmodule
+"""
+        mod = self.make_module("m28_sweep", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M28"), report["findings"])
+        rc2, report2 = run_semantic(self.base, mod, "--sweep-params")
+        self.assertEqual(rc2, 1, report2)
+        hits = self.find_rule(report2, "M28")
+        self.assertTrue(hits, report2["findings"])
+        self.assertTrue(any("DEPTH=1" in h["reason"] for h in hits), hits)
+        rc3, report3 = run_semantic(self.base, mod, "--sweep-params", "--quick")
+        self.assertEqual(rc3, 0, report3)
+        self.assertFalse(self.find_rule(report3, "M28"), report3["findings"])
+        safe = self.make_module(
+            "m28_safe",
+            """module top #(parameter int DEPTH = 8,
+              parameter int AW = (DEPTH <= 1) ? 1 : $clog2(DEPTH))
+              (input logic i_clk, output logic [AW:0] o_q);
+    assign o_q = '0;
+endmodule
+""",
+        )
+        rc4, report4 = run_semantic(self.base, safe, "--sweep-params")
+        self.assertEqual(rc4, 0, report4)
+        self.assertFalse(self.find_rule(report4, "M28"), report4["findings"])
+
+    def test_new_rules_waiver_support(self):
+        cases = [
+            (
+                "w_m17",
+                "M17",
+                """module top(input logic [7:0] i_a, output logic [7:0] o_q);
+    logic [7:0] mem [0:7];
+    int idx;
+    always_comb begin
+        o_q = mem[idx];
+    end
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m21",
+                "M21",
+                """module top(input logic i_clk, input logic i_rst_n, input logic i_soft_clr,
+          input logic [7:0] i_a, output logic [7:0] o_q);
+    logic arst_n;
+    assign arst_n = i_rst_n & ~i_soft_clr;
+    always_ff @(posedge i_clk or negedge arst_n) begin
+        if (!arst_n) o_q <= '0;
+        else o_q <= i_a;
+    end
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m22",
+                "M22",
+                """module top(input logic i_a, output logic o_q);
+    always_comb begin
+        if (i_a) o_q = 1'b1;
+    end
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m23",
+                "M23",
+                """module top(input logic signed [7:0] i_a, output logic signed [7:0] o_y);
+    assign o_y = i_a >> 1;
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m24",
+                "M24",
+                """module top(input logic [7:0] i_a, input logic [7:0] i_b, output logic [8:0] o_y);
+    assign o_y = {1'b0, i_a + i_b};
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m26",
+                "M26",
+                """module top(input logic [7:0] i_a, output logic [7:0] o_y);
+    logic [7:0] mem [0:511];
+    assign o_y = mem[i_a];
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m27",
+                "M27",
+                """module sub(input logic clk, input logic a, output logic internal_sig);
+    assign internal_sig = a;
+endmodule
+module top(input logic i_clk, input logic i_a, output logic o_y);
+    sub u_sub(.clk(i_clk), .a(i_a), .internal_sig());
+    assign o_y = u_sub.internal_sig;
+endmodule
+""",
+                (),
+            ),
+            (
+                "w_m28",
+                "M28",
+                """module top #(parameter int DEPTH = 8, parameter int AW = $clog2(DEPTH))
+          (input logic i_clk, output logic [AW:0] o_q);
+    assign o_q = '0;
+endmodule
+""",
+                ("--sweep-params",),
+            ),
+        ]
+        for name, rule_id, code, extra in cases:
+            with self.subTest(rule=rule_id):
+                mod = self.make_module(name, code)
+                rc, report = run_semantic(self.base, mod, *extra)
+                self.assertEqual(rc, 1, report)
+                hits = self.find_rule(report, rule_id)
+                self.assertTrue(hits, report["findings"])
+                line = hits[0]["start"]["line"]
+                sv_path = mod / "rtl" / f"{name}.sv"
+                lines = sv_path.read_text(encoding="utf-8").splitlines()
+                lines[line - 1] = lines[line - 1] + f" // WAIVE[{rule_id}]: 测试豁免理由"
+                sv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                rc2, report2 = run_semantic(self.base, mod, *extra)
+                self.assertEqual(rc2, 0, report2)
+                hits2 = self.find_rule(report2, rule_id)
+                self.assertTrue(hits2, report2["findings"])
+                self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
+
+
+class SemanticPhase3B15M25Tests(SemanticLintTestBase):
+    DUAL_CLOCKS = {"i_clk_a": "10", "i_clk_b": "10"}
+
+    M15_SERIAL_ARGMAX = """module top(input logic [15:0] i_val, input logic [3:0] i_d, output logic [3:0] o_best);
+    logic [3:0] best_val;
+    always_comb begin
+        best_val = 4'd0;
+        for (int i = 0; i < 16; i = i + 1) begin
+            if (i_val[i] && (i_d > best_val)) best_val = i_d;
+        end
+    end
+    assign o_best = best_val;
+endmodule
+"""
+
+    M15_PARALLEL_TREE = """module top(input logic [7:0] i_d0, i_d1, i_d2, i_d3, i_d4, i_d5, i_d6, i_d7, output logic [10:0] o_q);
+    logic [8:0] s01, s23, s45, s67;
+    logic [9:0] s0123, s4567;
+    assign s01 = {1'b0, i_d0} + {1'b0, i_d1};
+    assign s23 = {1'b0, i_d2} + {1'b0, i_d3};
+    assign s45 = {1'b0, i_d4} + {1'b0, i_d5};
+    assign s67 = {1'b0, i_d6} + {1'b0, i_d7};
+    assign s0123 = {1'b0, s01} + {1'b0, s23};
+    assign s4567 = {1'b0, s45} + {1'b0, s67};
+    assign o_q = {1'b0, s0123} + {1'b0, s4567};
+endmodule
+"""
+
+    M16_DEEP_OUTPUT = """module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_q);
+    logic [7:0] r, c1, c2, c3, c4, c5;
+    always_ff @(posedge i_clk) r <= i_a;
+    assign c1 = r ^ 8'h55;
+    assign c2 = c1 & 8'hf0;
+    assign c3 = c2 | 8'h0f;
+    assign c4 = ~c3;
+    assign c5 = c4 ^ 8'h01;
+    assign o_q = c5;
+endmodule
+"""
+
+    M18_BARE_CDC = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic qa, qb;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) qb <= qa;
+    assign o_b = qb;
+endmodule
+"""
+
+    M18_SYNC_CHAIN = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic qa;
+    (* ASYNC_REG = "TRUE" *) logic sync1, sync2;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) begin
+        sync1 <= qa;
+        sync2 <= sync1;
+    end
+    assign o_b = sync2;
+endmodule
+"""
+
+    M18_XPM = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic qa, xc;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    xpm_cdc_single #(.DEST_SYNC_FF(2), .SRC_INPUT_REG(0)) u_cdc (
+        .src_clk(i_clk_a),
+        .dest_clk(i_clk_b),
+        .src_in(qa),
+        .dest_out(xc)
+    );
+    assign o_b = xc;
+endmodule
+"""
+
+    M19_WIDE = """module top(input logic i_clk_a, input logic i_clk_b, input logic [7:0] i_a, output logic [7:0] o_b);
+    logic [7:0] qa;
+    (* ASYNC_REG = "TRUE" *) logic [7:0] sync1, sync2;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) begin
+        sync1 <= qa;
+        sync2 <= sync1;
+    end
+    assign o_b = sync2;
+endmodule
+"""
+
+    M19_COMB = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic qa;
+    (* ASYNC_REG = "TRUE" *) logic sync1, sync2;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) begin
+        sync1 <= qa ^ i_a;
+        sync2 <= sync1;
+    end
+    assign o_b = sync2;
+endmodule
+"""
+
+    M19_FANOUT = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b, output logic o_c);
+    logic qa;
+    (* ASYNC_REG = "TRUE" *) logic sa1, sa2, sb1, sb2;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) begin
+        sa1 <= qa;
+        sa2 <= sa1;
+        sb1 <= qa;
+        sb2 <= sb1;
+    end
+    assign o_b = sa2;
+    assign o_c = sb2;
+endmodule
+"""
+
+    M20_DATA_SAME_CLK = """module top(input logic i_clk, input logic i_rst_a_n, input logic i_rst_b_n,
+          input logic [7:0] i_a, output logic [7:0] o_b);
+    logic [7:0] qa, qb;
+    always_ff @(posedge i_clk or negedge i_rst_a_n) if (!i_rst_a_n) qa <= '0; else qa <= i_a;
+    always_ff @(posedge i_clk or negedge i_rst_b_n) if (!i_rst_b_n) qb <= '0; else qb <= qa;
+    assign o_b = qb;
+endmodule
+"""
+
+    M20_SAME_RESET = """module top(input logic i_clk, input logic i_rst_n, input logic [7:0] i_a, output logic [7:0] o_b);
+    logic [7:0] qa, qb;
+    always_ff @(posedge i_clk or negedge i_rst_n) if (!i_rst_n) qa <= '0; else qa <= i_a;
+    always_ff @(posedge i_clk or negedge i_rst_n) if (!i_rst_n) qb <= '0; else qb <= qa;
+    assign o_b = qb;
+endmodule
+"""
+
+    M20_ENUM_SAME_CLK = """module top(input logic i_clk, input logic i_rst_a_n, input logic i_rst_b_n, output logic [1:0] o_b);
+    typedef enum logic [1:0] {S_IDLE = 2'd0, S_RUN = 2'd1, S_DONE = 2'd2} state_t;
+    state_t state_a, state_b;
+    always_ff @(posedge i_clk or negedge i_rst_a_n) if (!i_rst_a_n) state_a <= S_IDLE; else state_a <= S_RUN;
+    always_ff @(posedge i_clk or negedge i_rst_b_n) if (!i_rst_b_n) state_b <= S_IDLE; else state_b <= state_a;
+    assign o_b = state_b;
+endmodule
+"""
+
+    M25_READY = """module top(input logic i_clk, input logic i_rst_n, input logic i_valid, output logic o_ready);
+    logic q;
+    always_ff @(posedge i_clk or negedge i_rst_n) if (!i_rst_n) q <= 1'b0; else q <= i_valid;
+    assign o_ready = i_valid | q;
+endmodule
+"""
+
+    M25_READY_GATED = """module top(input logic i_clk, input logic i_rst_n, input logic i_valid, output logic o_ready);
+    logic q;
+    always_ff @(posedge i_clk or negedge i_rst_n) if (!i_rst_n) q <= 1'b0; else q <= i_valid;
+    assign o_ready = (i_valid | q) & i_rst_n;
+endmodule
+"""
+
+    def _waive_hit(self, mod, name, rule_id, extra=(), expect_rc_before=1):
+        rc, report = run_semantic(self.base, mod, *extra)
+        self.assertEqual(rc, expect_rc_before, report)
+        hits = self.find_rule(report, rule_id)
+        self.assertTrue(hits, report["findings"])
+        line = hits[0]["start"]["line"]
+        sv_path = mod / "rtl" / f"{name}.sv"
+        lines = sv_path.read_text(encoding="utf-8").splitlines()
+        lines[line - 1] = lines[line - 1] + f" // WAIVE[{rule_id}]: 测试豁免理由"
+        sv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rc2, report2 = run_semantic(self.base, mod, *extra)
+        self.assertEqual(rc2, 0, report2)
+        hits2 = self.find_rule(report2, rule_id)
+        self.assertTrue(hits2, report2["findings"])
+        self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
+        return report2
+
+    def test_rule_meta_covers_all_28_rules(self):
+        import semantic_lint as engine
+
+        expected = {f"M{i:02d}" for i in range(1, 29)}
+        self.assertEqual(set(engine.RULE_META), expected)
+        for rule_id, meta in engine.RULE_META.items():
+            with self.subTest(rule=rule_id):
+                self.assertTrue(meta.get("title"))
+                self.assertIn(meta.get("warning_level"), ("serious", "info", "general"))
+                self.assertTrue(meta.get("pattern_hint"))
+
+    def test_m15_serial_argmax_serious_parallel_tree_pass(self):
+        mod = self.make_module("p3b_m15_serial", self.M15_SERIAL_ARGMAX)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M15")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
+        self.assert_rule_negative(self.M15_PARALLEL_TREE, "M15")
+        self._waive_hit(mod, "p3b_m15_serial", "M15")
+
+    def test_m16_sequential_output_comb_cone_review(self):
+        mod = self.make_module("p3b_m16_out", self.M16_DEEP_OUTPUT)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["status"], "pass", report)
+        hits = self.find_rule(report, "M16")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(all(h["status"] == "review" for h in hits), hits)
+        self.assertTrue(all(h["warning_level"] == "info" for h in hits), hits)
+        self.assert_rule_negative(
+            """module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_q);
+    logic [7:0] r;
+    always_ff @(posedge i_clk) r <= i_a;
+    always_ff @(posedge i_clk) o_q <= r;
+endmodule
+""",
+            "M16",
+        )
+        report2 = self._waive_hit(mod, "p3b_m16_out", "M16", expect_rc_before=0)
+        self.assertTrue(all(h["status"] == "waived" for h in self.find_rule(report2, "M16")))
+
+    def test_m18_bare_cdc_serious_vs_xpm_and_async_reg_chain(self):
+        extra = {"clocks": self.DUAL_CLOCKS}
+        mod = self.make_module("p3b_m18_bare", self.M18_BARE_CDC, manifest_extra=extra)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M18")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
+        self.assert_rule_negative(self.M18_SYNC_CHAIN, "M18", manifest_extra=extra)
+        self.assert_rule_negative(self.M18_XPM, "M18", manifest_extra=extra)
+        self._waive_hit(mod, "p3b_m18_bare", "M18")
+
+    def test_m19_wide_async_reg_comb_feed_and_fanout_split(self):
+        extra = {"clocks": self.DUAL_CLOCKS}
+        for name, code in (
+            ("p3b_m19_wide", self.M19_WIDE),
+            ("p3b_m19_comb", self.M19_COMB),
+            ("p3b_m19_fanout", self.M19_FANOUT),
+        ):
+            with self.subTest(case=name):
+                mod = self.make_module(name, code, manifest_extra=extra)
+                rc, report = run_semantic(self.base, mod)
+                self.assertEqual(rc, 1, report)
+                hits = self.find_rule(report, "M19")
+                self.assertTrue(hits, report["findings"])
+                self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
+        self.assert_rule_negative(self.M18_SYNC_CHAIN, "M19", manifest_extra=extra)
+        comb_mod = self.base / "p3b_m19_comb"
+        self._waive_hit(comb_mod, "p3b_m19_comb", "M19")
+
+    def test_m20_rdc_data_review_vs_fsm_enum_serious(self):
+        data_mod = self.make_module("p3b_m20_data", self.M20_DATA_SAME_CLK)
+        rc, report = run_semantic(self.base, data_mod)
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["status"], "pass", report)
+        hits = self.find_rule(report, "M20")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(all(h["status"] == "review" and h["warning_level"] == "info" for h in hits), hits)
+        self.assert_rule_negative(self.M20_SAME_RESET, "M20")
+        enum_mod = self.make_module("p3b_m20_enum", self.M20_ENUM_SAME_CLK)
+        rc2, report2 = run_semantic(self.base, enum_mod)
+        self.assertEqual(rc2, 1, report2)
+        hits2 = self.find_rule(report2, "M20")
+        self.assertTrue(hits2, report2["findings"])
+        self.assertTrue(any(h["warning_level"] == "serious" for h in hits2), hits2)
+        self._waive_hit(enum_mod, "p3b_m20_enum", "M20")
+
+    def test_m25_comb_ready_output_reset_gating_review(self):
+        mod = self.make_module("p3b_m25_bad", self.M25_READY)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["status"], "pass", report)
+        hits = self.find_rule(report, "M25")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(all(h["status"] == "review" and h["warning_level"] == "info" for h in hits), hits)
+        self.assert_rule_negative(self.M25_READY_GATED, "M25")
+        self._waive_hit(mod, "p3b_m25_bad", "M25", expect_rc_before=0)
+
+    def test_m25_aliased_registered_ready_output_skipped(self):
+        code = """module top(input logic i_clk, input logic i_rst_n, input logic i_valid,
+          output logic o_tready);
+    logic ready_q;
+    always_ff @(posedge i_clk or negedge i_rst_n) begin
+        if (!i_rst_n) ready_q <= 1'b0;
+        else ready_q <= i_valid;
+    end
+    assign o_tready = ready_q;
+endmodule
+"""
+        self.assert_rule_negative(code, "M25")
+        mod = self.make_module("p3b_m25_alias", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M25"), report["findings"])
+
+    def test_quick_skips_phase3b_depth_cdc_rdc_ready_rules(self):
+        cases = [
+            ("p3b_q_m15", self.M15_SERIAL_ARGMAX, None, "M15", 1),
+            ("p3b_q_m16", self.M16_DEEP_OUTPUT, None, "M16", 0),
+            ("p3b_q_m18", self.M18_BARE_CDC, {"clocks": self.DUAL_CLOCKS}, "M18", 1),
+            ("p3b_q_m19", self.M19_FANOUT, {"clocks": self.DUAL_CLOCKS}, "M19", 1),
+            ("p3b_q_m20", self.M20_ENUM_SAME_CLK, None, "M20", 1),
+            ("p3b_q_m25", self.M25_READY, None, "M25", 0),
+        ]
+        for name, code, extra, rule_id, full_rc in cases:
+            with self.subTest(rule=rule_id):
+                mod = self.make_module(name, code, manifest_extra=extra)
+                rc, report = run_semantic(self.base, mod)
+                self.assertEqual(rc, full_rc, report)
+                self.assertTrue(self.find_rule(report, rule_id), report["findings"])
+                rc_q, report_q = run_semantic(self.base, mod, "--quick")
+                self.assertEqual(rc_q, 0, report_q)
+                self.assertFalse(self.find_rule(report_q, rule_id), report_q["findings"])
+
+    def test_rules_filter_cli_and_manifest_semantic_rules(self):
+        mod = self.make_module("p3b_rules", self.M15_SERIAL_ARGMAX)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        self.assertEqual({f["rule_id"] for f in report["findings"]}, {"M13", "M15"})
+        rc_m15, report_m15 = run_semantic(self.base, mod, "--rules", "M15")
+        self.assertEqual(rc_m15, 1, report_m15)
+        self.assertEqual({f["rule_id"] for f in report_m15["findings"]}, {"M15"})
+        rc_m13, report_m13 = run_semantic(self.base, mod, "--rules", "M13")
+        self.assertEqual(rc_m13, 0, report_m13)
+        self.assertEqual(report_m13["status"], "pass", report_m13)
+        self.assertEqual({f["rule_id"] for f in report_m13["findings"]}, {"M13"})
+        rc_all, report_all = run_semantic(self.base, mod, "--rules", "ALL")
+        self.assertEqual(rc_all, 1, report_all)
+        self.assertEqual({f["rule_id"] for f in report_all["findings"]}, {"M13", "M15"})
+        rc_bad, report_bad = run_semantic(self.base, mod, "--rules", "BOGUS")
+        self.assertEqual(rc_bad, 2, report_bad)
+        self.assertEqual(report_bad["status"], "unresolved", report_bad)
+        self.assertTrue(any("非法语义规则 ID" in msg for msg in report_bad["unresolved"]), report_bad)
+
+        manifest_list = self.make_module(
+            "p3b_rules_manifest_list", self.M15_SERIAL_ARGMAX,
+            manifest_extra={"semantic": {"rules": ["M13"]}},
+        )
+        rc_m, report_m = run_semantic(self.base, manifest_list)
+        self.assertEqual(rc_m, 0, report_m)
+        self.assertEqual({f["rule_id"] for f in report_m["findings"]}, {"M13"})
+        rc_override, report_override = run_semantic(self.base, manifest_list, "--rules", "M15")
+        self.assertEqual(rc_override, 1, report_override)
+        self.assertEqual({f["rule_id"] for f in report_override["findings"]}, {"M15"})
+
+        manifest_str = self.make_module(
+            "p3b_rules_manifest_str", self.M15_SERIAL_ARGMAX,
+            manifest_extra={"semantic": {"rules": "M15"}},
+        )
+        rc_s, report_s = run_semantic(self.base, manifest_str)
+        self.assertEqual(rc_s, 1, report_s)
+        self.assertEqual({f["rule_id"] for f in report_s["findings"]}, {"M15"})
+
+
+class SemanticPhase3Round2FixTests(SemanticLintTestBase):
+    DUAL_CLOCKS = {"i_clk_a": "10", "i_clk_b": "10"}
+
+    M15_CASE_NO_DEFAULT = """module top(input logic [1:0] i_sel, input logic [7:0] i_a, i_b, i_c, i_d,
+          output logic [7:0] o_q);
+    logic [7:0] q;
+    always_comb begin
+        q = 8'd0;
+        case (i_sel)
+            2'd0: q = i_a;
+            2'd1: q = i_b;
+            2'd2: q = i_c;
+            2'd3: q = i_d;
+        endcase
+    end
+    assign o_q = q;
+endmodule
+"""
+
+    M15_ELEMENT_DEEP_CHAIN = """module top(input logic [23:0] i_a, output logic [23:0] o_q);
+    always_comb begin
+        o_q[0] = i_a[0];
+        for (int i = 1; i < 24; i = i + 1) begin
+            o_q[i] = o_q[i-1] + i_a[i];
+        end
+    end
+endmodule
+"""
+
+    SHIFT_SYNC_CODE = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_rst_b_n,
+          input logic i_a, output logic o_b);
+    logic src_tgl;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] crc_sync;
+    always_ff @(posedge i_clk_a) src_tgl <= i_a;
+    always_ff @(posedge i_clk_b or negedge i_rst_b_n) begin
+        if (!i_rst_b_n) crc_sync <= 2'b00;
+        else crc_sync <= {crc_sync[0], src_tgl};
+    end
+    assign o_b = crc_sync[1];
+endmodule
+"""
+
+    SHIFT_SYNC_ELEMENTWISE = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic src_tgl;
+    (* ASYNC_REG = "TRUE" *) logic [2:0] crc_sync;
+    always_ff @(posedge i_clk_a) src_tgl <= i_a;
+    always_ff @(posedge i_clk_b) begin
+        crc_sync[0] <= src_tgl;
+        crc_sync[1] <= crc_sync[0];
+        crc_sync[2] <= crc_sync[1];
+    end
+    assign o_b = crc_sync[2];
+endmodule
+"""
+
+    def test_m15_case_without_default_no_positive_feedback(self):
+        mod = self.make_module("r2_m15_case", self.M15_CASE_NO_DEFAULT)
+        rc, report = run_semantic(self.base, mod, "--rules", "M15")
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M15"), report["findings"])
+
+    def test_m15_elementwise_deep_chain_detected(self):
+        mod = self.make_module("r2_m15_elem", self.M15_ELEMENT_DEEP_CHAIN)
+        rc, report = run_semantic(self.base, mod, "--rules", "M15")
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M15")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
+
+    def test_m24_extended_context_left_shift_no_false_positive(self):
+        for name, code in (
+            (
+                "r2_m24_shift_left",
+                """module top(input logic [7:0] i_a, input logic [7:0] i_b, output logic [9:0] o_y);
+    assign o_y = (i_a + i_b) << 2;
+endmodule
+""",
+            ),
+            (
+                "r2_m24_nested_shift_left",
+                """module top(input logic [7:0] i_a, input logic [7:0] i_b, output logic [9:0] o_y);
+    assign o_y = ((i_a << 2) + i_b) << 1;
+endmodule
+""",
+            ),
+        ):
+            with self.subTest(case=name):
+                mod = self.make_module(name, code)
+                rc, report = run_semantic(self.base, mod, "--rules", "M24")
+                self.assertEqual(rc, 0, report)
+                self.assertFalse(self.find_rule(report, "M24"), report["findings"])
+
+    def test_m26_multidim_array_caught_and_lhs_write_not_read(self):
+        multidim = """module top(input logic [4:0] i_a, input logic [4:0] i_b,
+          input logic [7:0] i_d, output logic [7:0] o_y);
+    logic [7:0] mem [0:15][0:31];
+    assign o_y = mem[i_a][i_b];
+endmodule
+"""
+        mod = self.make_module("r2_m26_multidim", multidim)
+        rc, report = run_semantic(self.base, mod, "--rules", "M26")
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M26")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
+
+        lhs_write = """module top(input logic [8:0] i_a, input logic [7:0] i_d, output logic [7:0] o_y);
+    logic [7:0] mem [0:511];
+    always_comb begin
+        mem[i_a] = i_d;
+        o_y = i_d;
+    end
+endmodule
+"""
+        mod_w = self.make_module("r2_m26_lhs_write", lhs_write)
+        rc_w, report_w = run_semantic(self.base, mod_w, "--rules", "M26")
+        self.assertEqual(rc_w, 0, report_w)
+        self.assertFalse(self.find_rule(report_w, "M26"), report_w["findings"])
+
+    def test_m18_m19_shift_register_sync_recognized(self):
+        extra = {"clocks": self.DUAL_CLOCKS}
+        for name, code in (
+            ("r2_shift_concat", self.SHIFT_SYNC_CODE),
+            ("r2_shift_elem", self.SHIFT_SYNC_ELEMENTWISE),
+        ):
+            with self.subTest(case=name):
+                mod = self.make_module(name, code, manifest_extra=extra)
+                rc, report = run_semantic(self.base, mod)
+                self.assertEqual(rc, 0, report)
+                self.assertFalse(self.find_rule(report, "M18"), report["findings"])
+                self.assertFalse(self.find_rule(report, "M19"), report["findings"])
+
+        # Real multi-bit bus ASYNC_REG must still be flagged.
+        wide_bus = """module top(input logic i_clk_a, input logic i_clk_b,
+          input logic [3:0] i_a, output logic [3:0] o_b);
+    logic [3:0] qa;
+    (* ASYNC_REG = "TRUE" *) logic [3:0] sync_bus;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) sync_bus <= qa;
+    assign o_b = sync_bus;
+endmodule
+"""
+        mod_bus = self.make_module("r2_wide_bus_async", wide_bus, manifest_extra=extra)
+        rc_b, report_b = run_semantic(self.base, mod_bus)
+        self.assertEqual(rc_b, 1, report_b)
+        self.assertTrue(self.find_rule(report_b, "M19"), report_b["findings"])
+
+        # Combinational logic on the 1-bit shift-in source must still trigger CDC-10.
+        comb_src = """module top(input logic i_clk_a, input logic i_clk_b,
+          input logic i_a, input logic i_b, output logic o_b);
+    logic src_tgl;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] crc_sync;
+    always_ff @(posedge i_clk_a) src_tgl <= i_a;
+    always_ff @(posedge i_clk_b) crc_sync <= {crc_sync[0], (src_tgl ^ i_b)};
+    assign o_b = crc_sync[1];
+endmodule
+"""
+        mod_comb = self.make_module("r2_shift_comb_src", comb_src, manifest_extra=extra)
+        rc_c, report_c = run_semantic(self.base, mod_comb, "--rules", "M19")
+        self.assertEqual(rc_c, 1, report_c)
+        self.assertTrue(self.find_rule(report_c, "M19"), report_c["findings"])
+
+    def test_clock_groups_dict_of_string_group_ids(self):
+        code = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);
+    logic qa, qb;
+    always_ff @(posedge i_clk_a) qa <= i_a;
+    always_ff @(posedge i_clk_b) qb <= qa;
+    assign o_b = qb;
+endmodule
+"""
+        extra = {
+            "clocks": self.DUAL_CLOCKS,
+            "clock_groups": {"i_clk_a": "grp", "i_clk_b": "grp"},
+        }
+        mod = self.make_module("r2_clk_groups_str", code, manifest_extra=extra)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M18"), report["findings"])
+
+    def test_unknown_rule_id_m51_returns_unresolved_exit_2(self):
+        mod = self.make_module("r2_rules_m51", self.M15_CASE_NO_DEFAULT)
+        rc, report = run_semantic(self.base, mod, "--rules", "M51")
+        self.assertEqual(rc, 2, report)
+        self.assertEqual(report["status"], "unresolved", report)
+        self.assertTrue(
+            any("M51" in msg and "非法语义规则 ID" in msg for msg in report["unresolved"]),
+            report,
+        )
 
 
 if __name__ == "__main__":

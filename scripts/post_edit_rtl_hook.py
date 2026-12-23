@@ -119,6 +119,7 @@ def append_semantic_diagnostics(diagnostics, root, relative, target):
                 "-B",
                 str(SEMANTIC_LINT),
                 "--json",
+                "--quick",
                 "--root",
                 str(root),
                 str(target),

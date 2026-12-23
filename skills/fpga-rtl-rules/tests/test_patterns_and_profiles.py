@@ -18,14 +18,20 @@ EXPECTED_PATTERNS = {
     "p05_div_round_sat.md",
     "p06_stream_vs_axi_fsm.md",
     "p07_mem_banking_fanout.md",
+    "p08_axi4_dma_4kb.md",
+    "p09_src_sync_io_xdc.md",
+    "p10_atomic_shadow_regs_cdc.md",
+    "p11_multiclock_reset_seq_rdc.md",
+    "p12_axis_gearbox_sparse_flush.md",
 }
 EXPECTED_PROFILES = {"cdc_rdc_xpm.md", "sys_ipi_ssi_versal.md"}
 ALLOWED_PROFILES = {"DATAPATH", "BUS_PROTO", "CTRL_FSM", "MEM_FIFO", "CDC_RDC", "SYS_INT"}
 META_RE = re.compile(r"^> profiles: ([A-Z0-9_, ]+) \| 触发：.+$")
 RULE_ID_RE = re.compile(r"^(?:R|V|O)\d+[a-z]?$")
 V34_BARE_DECIMAL_CAST_RE = re.compile(r"\b[A-Z][A-Z0-9_]*'\(\s*\d+\s*\)")
-CODE_FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
+CODE_FENCE_TAGGED_RE = re.compile(r"```([^\n]*)\n(.*?)```", re.S)
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+SHELL_COMMENT_LANGS = {"tcl", "xdc"}
 
 
 def _load_rule_ids():
@@ -94,16 +100,44 @@ class PatternAndProfileTests(unittest.TestCase):
                     self.assertIn(heading, text, f"{path.name} 缺少章节 {heading}")
                 self.assertIn("fsk_wb.py new", text, f"{path.name} 未提示先执行 fsk_wb.py new")
                 positive = text.split("## 3.", 1)[0]
-                blocks = CODE_FENCE_RE.findall(positive)
+                blocks = CODE_FENCE_TAGGED_RE.findall(positive)
                 self.assertTrue(blocks, f"{path.name} 缺少正面代码块")
-                for block in blocks:
-                    self.assertIsNone(V34_BARE_DECIMAL_CAST_RE.search(block), f"{path.name} 正面代码含裸十进制位宽强转 (V34)")
+                for lang, block in blocks:
+                    comment_lang = lang.strip().lower()
+                    if comment_lang in SHELL_COMMENT_LANGS:
+                        has_cn_comment = False
+                        for line in block.splitlines():
+                            if line.lstrip().startswith("#"):
+                                self.assertRegex(line, r"[\u3400-\u9fff]", f"{path.name} 正面注释缺少中文: {line}")
+                                has_cn_comment = True
+                        self.assertTrue(
+                            has_cn_comment,
+                            f"{path.name} 正面 {comment_lang} 代码块缺少中文注释",
+                        )
+                        continue
+                    self.assertIsNone(
+                        V34_BARE_DECIMAL_CAST_RE.search(block),
+                        f"{path.name} 正面代码含裸十进制位宽强转 (V34)",
+                    )
                     has_cn_comment = False
                     for line in block.splitlines():
                         if line.lstrip().startswith("//"):
                             self.assertRegex(line, r"[\u3400-\u9fff]", f"{path.name} 正面注释缺少中文: {line}")
                             has_cn_comment = True
                     self.assertTrue(has_cn_comment, f"{path.name} 正面代码块缺少中文注释")
+
+    def test_skill_profile_routing_table_has_at_most_six_rows(self):
+        text = SKILL_MD.read_text(encoding="utf-8")
+        in_section = False
+        rows = []
+        for line in text.splitlines():
+            if line.startswith("## "):
+                in_section = "模块画像" in line
+                continue
+            if in_section and re.match(r"^\|\s*`[A-Z0-9_]+`\s*\|", line):
+                rows.append(line)
+        self.assertTrue(rows, "SKILL.md 缺少模块画像路由表")
+        self.assertLessEqual(len(rows), 6, f"SKILL.md 画像路由表超过 6 行: {len(rows)}")
 
     def test_doctor_xpm_macro_list_matches_profile_card(self):
         doctor_text = DOCTOR_PY.read_text(encoding="utf-8")

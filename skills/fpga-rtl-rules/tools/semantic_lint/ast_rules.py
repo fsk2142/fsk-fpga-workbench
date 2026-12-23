@@ -57,7 +57,7 @@ def _const_to_int(value):
 
 
 class AstRuleRunner:
-    def __init__(self, comp, sm, target_files, part, de):
+    def __init__(self, comp, sm, target_files, part, de, manifest=None, quick=False):
         import pyslang
         from pyslang.ast import (
             AssignmentExpression,
@@ -134,6 +134,8 @@ class AstRuleRunner:
         self.DriverFlags = DriverFlags
         self.DriverSource = DriverSource
         self.comp = comp
+        self.manifest = manifest or {}
+        self.quick = bool(quick)
         self.findings = []
         self._finding_keys = set()
         self.bodies = []
@@ -1412,17 +1414,24 @@ class AstRuleRunner:
                     option = self.de.getOptionName(diag.code)
                 except Exception:
                     option = ""
+                loc = self._location(getattr(diag, "location", None))
+                try:
+                    msg = self.de.formatMessage(diag)
+                except Exception:
+                    msg = option
+                if option == "inferred-latch":
+                    self._add(
+                        "M22",
+                        loc,
+                        f"always_comb/组合过程存在未覆盖赋值路径，Slang 推断锁存器：{msg}",
+                    )
+                    continue
                 if option not in {
                     "multiple-always-assigns",
                     "multiple-cont-assigns",
                     "mixed-var-assigns",
                 }:
                     continue
-                loc = self._location(getattr(diag, "location", None))
-                try:
-                    msg = self.de.formatMessage(diag)
-                except Exception:
-                    msg = option
                 match = re.search(r"['\"]([^'\"]+)['\"]", msg)
                 base_name = None
                 if match:
@@ -1530,12 +1539,26 @@ class AstRuleRunner:
         self.rule_m13()
         self.rule_m14()
         self.rule_m09_analysis()
+        try:
+            from . import ast_semantic_ext
+        except ImportError:  # pragma: no cover - script mode
+            import ast_semantic_ext
+        ast_semantic_ext.run(self)
+        try:
+            from . import ast_depth_dag, ast_cdc_rdc
+        except ImportError:  # pragma: no cover - script mode
+            import ast_depth_dag
+            import ast_cdc_rdc
+        ast_depth_dag.run(self)
+        ast_cdc_rdc.run(self)
         return sorted(
             self.findings,
             key=lambda f: (f["rule_id"], f["path"].as_posix(), f["line"], f["col"], f["reason"]),
         )
 
 
-def run_ast_rules(comp, sm, target_files, part, de):
-    runner = AstRuleRunner(comp, sm, target_files, part, de)
+def run_ast_rules(comp, sm, target_files, part, de, manifest=None, quick=False):
+    runner = AstRuleRunner(
+        comp, sm, target_files, part, de, manifest=manifest, quick=quick
+    )
     return runner.run()
