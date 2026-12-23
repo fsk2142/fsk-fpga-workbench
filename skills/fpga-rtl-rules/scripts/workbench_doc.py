@@ -106,12 +106,16 @@ def parse_drc_report(path: Path):
     return counts
 
 
-_OOC_CRITICAL_IDS = frozenset({
+_OOC_BLOCKING_IDS = frozenset({
     "LUTLP-1", "TIMING-14", "TIMING-17", "TIMING-20", "TIMING-23", "TIMING-24", "TIMING-27", "TIMING-47",
-    "CDC-1", "CDC-4", "CDC-6", "CDC-7", "CDC-10", "CDC-11", "CDC-12", "CDC-13",
-    "SYNTH-6", "SYNTH-11", "SYNTH-12", "SYNTH-13", "DPIP-1", "DPOP-1", "DPOP-2",
-    "REQP-1839", "REQP-1840", "PDRC-153", "ULMTCS-1",
+    "CDC-1", "CDC-4", "CDC-7", "CDC-10", "CDC-11", "CDC-12", "CDC-13",
+    "REQP-1839", "REQP-1840",
 })
+_OOC_ADVISORY_IDS = frozenset({
+    "CDC-6", "SYNTH-6", "SYNTH-11", "SYNTH-12", "SYNTH-13",
+    "DPIP-1", "DPOP-1", "DPOP-2", "PDRC-153", "ULMTCS-1",
+})
+_OOC_CRITICAL_IDS = _OOC_BLOCKING_IDS | _OOC_ADVISORY_IDS
 
 
 def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
@@ -124,6 +128,7 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
         "uram_no_pipe": 0,
         "bram_no_oreg": 0,
         "dsp_no_mreg_or_preg": 0,
+        "blocking_rule_hits": {},
         "critical_rule_hits": {},
     }
 
@@ -190,10 +195,17 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
             n = int(cnt)
             if rid in _OOC_CRITICAL_IDS and n > 0:
                 detail["critical_rule_hits"][rid] = detail["critical_rule_hits"].get(rid, 0) + n
-    if detail["critical_rule_hits"]:
-        hit_str = ", ".join(f"`{k}`×{v}" for k, v in sorted(detail["critical_rule_hits"].items()))
-        summary_parts.append(f"Methodology/DRC 高危命中：{hit_str}")
-        alerts.append(f"Methodology/DRC 高危命中 {hit_str}")
+                if rid in _OOC_BLOCKING_IDS:
+                    detail["blocking_rule_hits"][rid] = detail["blocking_rule_hits"].get(rid, 0) + n
+    if detail["blocking_rule_hits"]:
+        blk_str = ", ".join(f"`{k}`×{v}" for k, v in sorted(detail["blocking_rule_hits"].items()))
+        summary_parts.append(f"阻断级 Methodology/DRC 违例（判 FAIL）：{blk_str}")
+        alerts.append(f"阻断级违例 {blk_str}")
+    advisory_hits = {k: v for k, v in detail["critical_rule_hits"].items() if k not in _OOC_BLOCKING_IDS}
+    if advisory_hits:
+        adv_str = ", ".join(f"`{k}`×{v}" for k, v in sorted(advisory_hits.items()))
+        summary_parts.append(f"Methodology/DRC 告警命中：{adv_str}")
+        alerts.append(f"Methodology/DRC 告警 {adv_str}")
 
     # 4. run_synth.log hidden hard-block pipeline degradation ([Synth 8-6057]/[Synth 8-7052]/DSP MREG=0|PREG=0)
     if log_path is not None and log_path.is_file():
@@ -294,7 +306,8 @@ def cmd_update_synth(args) -> int:
         cw_cnt = log_counts["critical_warnings"] if log_counts else "-"
         warn_cnt = log_counts["warnings"] if log_counts else "-"
         has_log_err = bool(log_counts and int(log_counts["errors"]) > 0)
-        status = "PASS" if not has_log_err else "FAIL"
+        has_ooc_block = bool(ooc_audit["blocking_rule_hits"])
+        status = "PASS" if (not has_log_err and not has_ooc_block) else "FAIL"
         res_val = f"`{util['lut']} / {util['ff']} / {util['latch']} / {util['bram']} / {util['dsp']}`"
         tim_val = "-"
         gate_val = f"`{err_cnt} / {cw_cnt} / {warn_cnt} / -`"
@@ -307,7 +320,8 @@ def cmd_update_synth(args) -> int:
         cw_cnt = log_counts["critical_warnings"] if log_counts else "-"
         warn_cnt = log_counts["warnings"] if log_counts else "-"
         has_log_err = bool(log_counts and int(log_counts["errors"]) > 0)
-        status = "PASS" if (fail_total == 0 and not has_log_err) else "FAIL"
+        has_ooc_block = bool(ooc_audit["blocking_rule_hits"])
+        status = "PASS" if (fail_total == 0 and not has_log_err and not has_ooc_block) else "FAIL"
         res_val = f"`{util['lut']} / {util['ff']} / {util['latch']} / {util['bram']} / {util['dsp']}`"
         tim_val = (
             f"`{timing['wns']} / {timing['tns']} / {timing['whs']} / {timing['ths']} / "

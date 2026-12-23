@@ -222,7 +222,7 @@ class TemplateRulesTests(unittest.TestCase):
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
         self.assertEqual(len(CORE_RULES), 54)
-        self.assertEqual(len(HABITS_RULES), 29)
+        self.assertEqual(len(HABITS_RULES), 30)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
@@ -1406,7 +1406,7 @@ class TemplateRulesTests(unittest.TestCase):
                 "                logic   [7:0]                                       bcd_d;\n"
                 "assign o_clk_gated  =   i_clk & i_en;\n"
                 "assign bcd_d        =   i_a % 10;\n"
-                "assign o_q          =   i_a / i_b;\n"
+                "assign o_q          =   (i_a / i_b) + CNT_W'(1);\n"
                 "function logic [7:0] bad_fn (input logic [7:0] x);\n"
                 "    return x;\n"
                 "endfunction\n"
@@ -1444,7 +1444,7 @@ class TemplateRulesTests(unittest.TestCase):
                 "                logic   [7:0]                                       profile_clk_val;\n"
                 "assign o_clk            =   i_clk;\n"
                 "assign profile_clk_val  =   i_a & 8'h0F;\n"
-                "assign o_q              =   i_a % 10;\n"
+                "assign o_q              =   (i_a % 10) + CNT_W'(1'b1) + int'(1);\n"
                 "function automatic logic [7:0] good_fn (input logic [7:0] x);\n"
                 "    return x;\n"
                 "endfunction\n"
@@ -1474,7 +1474,7 @@ class TemplateRulesTests(unittest.TestCase):
                 "`endif\n"
                 "endmodule\n"
             )
-            rules = ['R09', 'V29', 'V30', 'V31', 'V32', 'V33']
+            rules = ['R09', 'V29', 'V30', 'V31', 'V32', 'V33', 'V34']
             p_bad = Path(tmp) / 'bad.sv'
             p_good = Path(tmp) / 'good.sv'
             p_bad.write_text(bad_sv, encoding='utf-8', newline='\n')
@@ -1496,6 +1496,7 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertEqual(len(bad_res['V31']), 1)  # static function
             self.assertEqual(len(bad_res['V32']), 2)  # gated clk + mixed negedge
             self.assertEqual(len(bad_res['V33']), 1)  # i_a / i_b (NOT % 10, NOT CLK_FREQ_HZ / 50)
+            self.assertEqual(len(bad_res['V34']), 1)  # CNT_W'(1) bare signed decimal size-cast
 
             good_res = run_set(p_good)
             for rid in rules:

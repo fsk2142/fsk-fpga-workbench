@@ -6,7 +6,7 @@ globs: "**/rtl/**/*.sv, **/rtl/**/*.v"
 # RTL 排版、注释与命名规范（执行闭环）
 
 - 适用范围：自有 RTL 文件头须唯一匹配 `Author : FSK`（含 `rtl/board/`）；生成品、厂商 IP 与原语桩按范围规则跳过。
-- **执行优先顺序（先机改、后人修）**：编辑 RTL 后先运行 `fsk_wb.py tidy --apply` 自动修正 19 条默认机械项（`R02/R06/R07/R08/R22–R24/R26–R29/R33/R34/R59/R61/R63/V15/V16/V25`，另可显式 `--rule R03` 整理文件头与 `Interface` 间隔），**不要手工数空格**；再运行 `--profile core`（54 条）与 `--profile habits`（29 条）清零剩余告警。
+- **执行优先顺序（先机改、后人修）**：编辑 RTL 后先运行 `fsk_wb.py tidy --apply` 自动修正 19 条默认机械项（`R02/R06/R07/R08/R22–R24/R26–R29/R33/R34/R59/R61/R63/V15/V16/V25`，另可显式 `--rule R03` 整理文件头与 `Interface` 间隔），**不要手工数空格**；再运行 `--profile core`（54 条）与 `--profile habits`（30 条）清零剩余告警。
 
 ## 1. 骨架与四空格制表位网格（`--profile core`，不可豁免）
 - **骨架**：86 列一体化头框；`Interface` 段框位于 `` `default_nettype none `` 空一行后、`module` 声明正上方；模块体内固定十节、包十节、接口六节，空节写 `// None.`；行宽上限 128 显示列；严禁 `/* ... */` 块注释与行尾注释。

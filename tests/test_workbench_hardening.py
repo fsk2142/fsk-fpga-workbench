@@ -468,12 +468,20 @@ class WorkbenchHardeningTests(unittest.TestCase):
             self.assertIn("[Synth 8-6057]", upd.stderr)
             self.assertIn("DSP48 映射 MREG=0 或 PREG=0", upd.stderr)
             synth_md = (m1 / "synth/synth.md").read_text(encoding="utf-8")
-            self.assertIn("**结论**：PASS", synth_md)
+            # TIMING-14 is a blocking OOC violation -> synth.md verdict must be FAIL
+            self.assertIn("**结论**：FAIL", synth_md)
             self.assertIn("OOC 左移审计", synth_md)
             self.assertIn("唯一控制集 14 个", synth_md)
             self.assertIn("`TIMING-14`×1", synth_md)
 
-            # Doctor D4 XDC-02 & XDC-04 warnings
+            # Removing blocking TIMING-14 while keeping advisory SYNTH-6 -> verdict returns to PASS
+            (rep / "methodology.rpt").write_text("| SYNTH-6 | Warning | BRAM no output reg | 2 |\n", encoding="utf-8")
+            subprocess.run([sys.executable, "-B", str(CLI), "doc", "update-synth", str(m1)], check=True, capture_output=True)
+            synth_md_pass = (m1 / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：PASS", synth_md_pass)
+            self.assertIn("`SYNTH-6`×2", synth_md_pass)
+
+            # Doctor D4 XDC-02 & XDC-04 are now ERROR; plus verif anti-false-pass checks
             xdc = m1 / "synth/m1.xdc"
             xdc.write_text(
                 "create_clock -period 5.0 -name i_clk [get_ports i_clk]\n"
@@ -482,21 +490,33 @@ class WorkbenchHardeningTests(unittest.TestCase):
                 "set_multicycle_path 2 -setup -from [get_cells c] -to [get_cells d]\n",
                 encoding="utf-8",
             )
+            bad_tb = m1 / "verif/tb_m1_cov.sv"
+            bad_tb.write_bytes(
+                b"\xef\xbb\xbfmodule tb_m1_cov;\n"
+                b"covergroup cg; cp: coverpoint x { bins bad = default; } endgroup\n"
+                b"initial @(posedge i_clk) i_vld = 1'b1;\n"
+                b"endmodule\n"
+            )
             doc_xdc = json.loads(subprocess.run(
                 [sys.executable, "-B", str(CLI), "doctor", str(m1), "--skip-core", "--json"],
                 capture_output=True, text=True, encoding="utf-8",
             ).stdout)
-            d4_msgs = "\n".join(i["message"] for i in doc_xdc["issues"] if i["code"] == "D4")
-            self.assertIn("TIMING-24", d4_msgs)
-            self.assertIn("set_multicycle_path -setup", d4_msgs)
+            d4_errs = [i["message"] for i in doc_xdc["issues"] if i["code"] == "D4" and i["severity"] == "ERROR"]
+            d4_joined = "\n".join(d4_errs)
+            self.assertIn("TIMING-24", d4_joined)
+            self.assertIn("set_multicycle_path -setup", d4_joined)
+            self.assertIn("UTF-8 BOM", d4_joined)
+            self.assertIn("bins ... = default", d4_joined)
+            self.assertIn("delta-cycle 竞争", d4_joined)
 
-            # Adding matching -hold clears the multicycle warning
+            # Adding matching -hold clears XDC errors, and fixing tb clears verif errors
             xdc.write_text(
                 "create_clock -period 5.0 -name i_clk [get_ports i_clk]\n"
                 "set_multicycle_path 2 -setup -from [get_cells c] -to [get_cells d]\n"
                 "set_multicycle_path 1 -hold -from [get_cells c] -to [get_cells d]\n",
                 encoding="utf-8",
             )
+            bad_tb.write_text("module tb_m1_cov;\ninitial @(negedge i_clk) i_vld = 1'b1;\nendmodule\n", encoding="utf-8")
             doc_xdc_ok = json.loads(subprocess.run(
                 [sys.executable, "-B", str(CLI), "doctor", str(m1), "--skip-core", "--json"],
                 capture_output=True, text=True, encoding="utf-8",
@@ -504,6 +524,8 @@ class WorkbenchHardeningTests(unittest.TestCase):
             d4_ok_msgs = "\n".join(i["message"] for i in doc_xdc_ok["issues"] if i["code"] == "D4")
             self.assertNotIn("set_multicycle_path", d4_ok_msgs)
             self.assertNotIn("TIMING-24", d4_ok_msgs)
+            self.assertNotIn("UTF-8 BOM", d4_ok_msgs)
+            self.assertNotIn("bins ... = default", d4_ok_msgs)
 
 
 if __name__ == "__main__":

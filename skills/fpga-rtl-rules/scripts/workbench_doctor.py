@@ -296,10 +296,10 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                     _add_issue(
                         issues,
                         "D4",
-                        "WARN",
+                        "ERROR",
                         rel_xdc,
                         "模块 XDC 同时包含 set_clock_groups -asynchronous 与 set_max_delay -datapath_only，"
-                        "前者优先级最高可能静默覆盖多比特 CDC 偏斜上限（TIMING-24），请核对时钟对作用域。",
+                        "前者优先级最高会静默覆盖多比特 CDC 偏斜上限（TIMING-24），请拆分为路径级 set_false_path 或隔离时钟对作用域。",
                     )
                 has_mcp_setup = bool(re.search(r"\bset_multicycle_path\b[^\n]*-setup\b", xdc_active))
                 has_mcp_hold = bool(re.search(r"\bset_multicycle_path\b[^\n]*-hold\b", xdc_active))
@@ -307,9 +307,9 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                     _add_issue(
                         issues,
                         "D4",
-                        "WARN",
+                        "ERROR",
                         rel_xdc,
-                        "模块 XDC 包含 set_multicycle_path -setup 但缺少配对 -hold，可能导致保持沿右移并引发布线拥塞。",
+                        "模块 XDC 包含 set_multicycle_path -setup 但缺少配对 -hold，会导致保持沿右移并引发布线拥塞。",
                     )
                 clocks = manifest.get("clocks") or {}
                 if isinstance(clocks, dict) and clocks:
@@ -353,6 +353,53 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                 )
         if (verif_dir / "verif.md").is_file():
             _check_markdown_health(verif_dir / "verif.md", root, issues)
+        # Anti-false-pass static checks on verif/ HDL & run.do
+        run_do = verif_dir / "run.do"
+        if run_do.is_file():
+            do_txt = run_do.read_text(encoding="utf-8-sig", errors="replace")
+            has_err_trap = bool(re.search(r"\bonerror\b", do_txt)) or (
+                bool(re.search(r"\bcatch\b", do_txt)) and bool(re.search(r"\bquit\b[^\n]*-code\s+[1-9]", do_txt))
+            )
+            if not has_err_trap:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "WARN",
+                    run_do.relative_to(root).as_posix(),
+                    "run.do 缺少 onerror 或 catch+非零 quit 退出码传播，仿真出错时可能返回 0 造成假通过。",
+                )
+        for vfile in sorted(verif_dir.rglob("*"), key=lambda p: p.as_posix().lower()):
+            if not vfile.is_file() or vfile.suffix.lower() not in {".sv", ".svh", ".v", ".vh"}:
+                continue
+            rel_v = vfile.relative_to(root).as_posix()
+            raw_v = vfile.read_bytes()
+            if raw_v.startswith(b"\xef\xbb\xbf"):
+                _add_issue(issues, "D4", "ERROR", rel_v, "验证源码包含 UTF-8 BOM（QuestaSim vlog 首行会报错），请改为无 BOM UTF-8。")
+            txt_v = raw_v[3:].decode("utf-8", errors="replace") if raw_v.startswith(b"\xef\xbb\xbf") else raw_v.decode("utf-8", errors="replace")
+            seen_default_bin = False
+            seen_posedge_eq = False
+            for idx_ln, ln in enumerate(txt_v.splitlines(), 1):
+                code_ln = re.sub(r"//.*", "", ln)
+                if not seen_default_bin and re.search(r"\bbins\s+\w+\s*=\s*default\b", code_ln):
+                    _add_issue(
+                        issues,
+                        "D4",
+                        "ERROR",
+                        rel_v,
+                        f"L{idx_ln}: 禁止 `bins ... = default`（QuestaSim 中 default 不建覆盖仓，易导致覆盖率空洞失真），请显式列举合法值。",
+                    )
+                    seen_default_bin = True
+                if not seen_posedge_eq and re.search(r"@\s*\(\s*posedge\s+[^)]+\)\s*[A-Za-z_]\w*(?:\[[^\]]+\])?\s*=(?!=)", code_ln):
+                    _add_issue(
+                        issues,
+                        "D4",
+                        "ERROR",
+                        rel_v,
+                        f"L{idx_ln}: 禁止在 DUT 采样同一 posedge 用阻塞赋值 `=` 驱动输入信号（delta-cycle 竞争），请改用 `<=`、negedge 或 clocking 块。",
+                    )
+                    seen_posedge_eq = True
+                if seen_default_bin and seen_posedge_eq:
+                    break
 
     # D6: Evidence freshness via RTL SHA256
     lint_md = spec_dir / "lint.md"
