@@ -26,12 +26,13 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 | 修改端口连接或实例 | [连接表达式（V21 等）](references/rules/rtl-constructs.md#v21-端口连接表达式)，实例排版见同专题 |
 | 排版、命名、注释或其他规则 | 在[主题导航](references/topics.md)按对象或规则 ID 定位，只读命中的主题 |
 | 位宽、握手、CDC 等功能疑点 | [正确性审查](references/rtl-review.md)；需要外部验证时读[验证交接](references/verification-handoff.md) |
+| 时序、流水切分、逻辑级数或微架构规格卡 | [时序与微架构设计指导](references/timing-and-architecture.md)（防组合逻辑爆炸、硬核流水退化与防震荡重构） |
 | 已确认 AMD 目标，涉及专用资源 | [AMD 资源与原语](references/amd-resources.md)，按实际器件和工具版本核对 |
 | 需要规则自检 | [核心检查和完整检查](references/format-tidy.md)，仅查文件卫生见[轻量检查](references/mechanical-checks.md) |
 | 范围、例外或检查报告有歧义 | [范围与结果约定](references/scope-and-results.md) |
 | 排版/命名执行闭环与硬件防错红线 | [rtl-style.md](../../rules/rtl-style.md) 与 [rtl-hardware-guardrails.md](../../rules/rtl-hardware-guardrails.md)（完整插件仓有效；工程复制安装模式请直接看 [naming.md](references/rules/naming.md) 与 [rtl-review.md](references/rtl-review.md)） |
 
-新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（54 条排版、骨架与注释结构）与 `habits`（24 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor`；Antigravity 另接入编辑后自动 hook，DSH 由技能/手工命令触发）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
+新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（54 条排版、骨架与注释结构）与 `habits`（29 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor`；Antigravity 另接入编辑后自动 hook，DSH 由技能/手工命令触发）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
 
 ```text
 python -B "<skill>/scripts/fsk_wb.py" check --profile core --json --root "<project>" "<edited-rtl-file>"

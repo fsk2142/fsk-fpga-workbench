@@ -6,7 +6,7 @@
 
 | 入口 | 功能 |
 | --- | --- |
-| `/fpga-rtl-rules` | 编写、修改和静态检查 RTL，按需运行 54 条核心排版与注释检查、24 条编写习惯与防错检查或完整规则集 |
+| `/fpga-rtl-rules` | 编写、修改和静态检查 RTL，按需运行 54 条核心排版与注释检查、29 条编写习惯与硬件防错检查或完整规则集，内置时序与微架构设计指导 |
 | `/fpga-module-scaffold` | 生成带模块标记、RTL、规格、综合和验证的模块骨架 |
 | `/fpga-verif-flow` | QuestaSim 双 testbench、功能或结构覆盖及验证文档 |
 | `/fpga-synth-audit` | Vivado OOC 综合、XDC、CDC 和综合报告 |

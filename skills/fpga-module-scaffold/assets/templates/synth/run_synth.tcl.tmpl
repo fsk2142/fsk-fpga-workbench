@@ -37,6 +37,14 @@ if {[catch {
     report_utilization -file [file join $report_dir utilization.rpt]
     report_timing_summary -file [file join $report_dir timing_summary.rpt]
     write_checkpoint -force [file join $build_dir "$top.dcp"]
+    # Optional shift-left OOC audit reports (isolated catch so version differences never fail OOC synth).
+    catch { report_design_analysis -logic_level_distribution -logic_level_dist_paths 1000 -json [file join $report_dir rda_logic_levels.json] }
+    catch { report_design_analysis -complexity -hierarchical_depth 2 -file [file join $report_dir rda_complexity.rpt] }
+    catch { report_high_fanout_nets -timing -load_types -max_nets 25 -file [file join $report_dir high_fanout.rpt] }
+    catch { report_control_sets -verbose -file [file join $report_dir control_sets.rpt] }
+    catch { report_methodology -file [file join $report_dir methodology.rpt] }
+    catch { report_drc -ruledecks {default} -file [file join $report_dir drc.rpt] }
+    catch { check_timing -verbose -file [file join $report_dir check_timing.rpt] }
 } message]} {
     puts stderr "OOC synthesis failed: $message"
     exit 1

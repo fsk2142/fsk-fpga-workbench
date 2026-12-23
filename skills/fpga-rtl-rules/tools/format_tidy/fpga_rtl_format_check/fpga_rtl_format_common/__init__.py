@@ -34,7 +34,7 @@ CORE_RULES = tuple(
     "V1 V2 V3 V5 V6 V7 V10 V10b V13 V15 V16 V18 V25 N1 N2 N3 N4 N5 N6".split()
 )
 HABITS_RULES = tuple(
-    "P1 V9 V12 V14 V17 V20 V21 V22 V23 V24 V26 V27 V28 R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
+    "P1 V9 V12 V14 V17 V20 V21 V22 V23 V24 V26 V27 V28 V29 V30 V31 V32 V33 R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
 )
 WAIVABLE_RULES = frozenset(HABITS_RULES)
 EXCLUDED = {".git", ".xil", ".tmp", "build", "ip", "sim", "verif", "selftest", "tools", "sch",
@@ -50,6 +50,78 @@ PROTECTED = re.compile(
     r'|(?P<escaped>\\[^\s]+)', re.M)
 DIRECTIVE = re.compile(r"^\s*\x60(\w+)(?:[ \t]+([^\r\n]*))?")
 INLINE_WAIVER = re.compile(r"^//[ \t]*WAIVE\[([^\]]+)\]: (\S.*)$")
+_TRANSLATE_OFF_RE = re.compile(r"(?://|/\*)\s*(?:synopsys|synthesis|pragma)\s+translate_off\b", re.I)
+_TRANSLATE_ON_RE = re.compile(r"(?://|/\*)\s*(?:synopsys|synthesis|pragma)\s+translate_on\b", re.I)
+
+
+def sim_only_spans(source):
+    """返回仅仿真/形式验证区域（`ifndef SYNTHESIS、`ifdef SIM*、`ifdef FORMAL、translate_off）字符区间列表。"""
+    spans = []
+    stack = []
+    open_start = None
+    translate_start = None
+
+    for region in source.regions:
+        if region.lastgroup == "comment":
+            txt = region.group(0)
+            if translate_start is None and _TRANSLATE_OFF_RE.search(txt):
+                translate_start = region.start()
+            elif translate_start is not None and _TRANSLATE_ON_RE.search(txt):
+                spans.append((translate_start, region.end()))
+                translate_start = None
+            continue
+        if region.lastgroup != "directive":
+            continue
+        m = DIRECTIVE.match(region.group(0))
+        if not m:
+            continue
+        name = m.group(1)
+        arg = (m.group(2) or "").strip().split()[0] if (m.group(2) or "").strip() else ""
+        was_sim = any(flag for _, flag in stack)
+        if name == "ifndef":
+            if arg == "SYNTHESIS":
+                stack.append(("ifndef_synth", True))
+            else:
+                stack.append(("other", False))
+        elif name == "ifdef":
+            if arg == "SYNTHESIS":
+                stack.append(("ifdef_synth", False))
+            elif arg in {"SIMULATION", "FORMAL"} or arg.startswith("SIM_"):
+                stack.append(("ifdef_sim", True))
+            else:
+                stack.append(("other", False))
+        elif name == "else":
+            if stack:
+                kind, _ = stack[-1]
+                if kind == "ifndef_synth":
+                    stack[-1] = (kind, False)
+                elif kind == "ifdef_synth":
+                    stack[-1] = (kind, True)
+                elif kind == "ifdef_sim":
+                    stack[-1] = (kind, False)
+        elif name == "elsif":
+            if stack:
+                is_sim = arg in {"SIMULATION", "FORMAL"} or arg.startswith("SIM_")
+                stack[-1] = ("elsif", is_sim)
+        elif name == "endif":
+            if stack:
+                stack.pop()
+        now_sim = any(flag for _, flag in stack)
+        if not was_sim and now_sim:
+            open_start = region.start()
+        elif was_sim and not now_sim and open_start is not None:
+            spans.append((open_start, region.end()))
+            open_start = None
+
+    if open_start is not None:
+        spans.append((open_start, len(source.text)))
+    if translate_start is not None:
+        spans.append((translate_start, len(source.text)))
+    return spans
+
+
+def in_spans(pos, spans):
+    return any(a <= pos < b for a, b in spans)
 
 
 @dataclass(frozen=True)

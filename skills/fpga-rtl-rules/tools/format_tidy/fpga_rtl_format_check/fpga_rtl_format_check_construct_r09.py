@@ -17,7 +17,9 @@ def check(source):
     for _,_,kind,items in instance_lists(source):
         for a,b in items:
             code=source.code[a:b].strip()
-            if code and not re.match(r"\.\s*\w+\s*\(",code):
+            if code == ".*":
+                yield Finding(a, b, "禁止在自有 RTL 例化中使用 `.*` 隐式通配端口连接，请显式逐端口命名连接。")
+            elif code and not re.match(r"\.\s*\w+\s*\(",code):
                 yield Finding(a,b,"发现位置式、简写或通配连接，需核对工程配置。","review",None)
 
 

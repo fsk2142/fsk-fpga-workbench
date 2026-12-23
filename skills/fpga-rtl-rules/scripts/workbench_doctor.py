@@ -290,6 +290,27 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                     _add_issue(issues, "D4", "ERROR", rel_xdc, "模块 XDC 只允许时钟约束，禁止 PACKAGE_PIN / IOSTANDARD / LOC。")
                 if "create_clock" not in xdc_active:
                     _add_issue(issues, "D4", "ERROR", rel_xdc, "模块 XDC 缺少 create_clock 约束。")
+                has_async_groups = bool(re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", xdc_active))
+                has_max_delay_dp = bool(re.search(r"\bset_max_delay\b[^\n]*-datapath_only\b", xdc_active))
+                if has_async_groups and has_max_delay_dp:
+                    _add_issue(
+                        issues,
+                        "D4",
+                        "WARN",
+                        rel_xdc,
+                        "模块 XDC 同时包含 set_clock_groups -asynchronous 与 set_max_delay -datapath_only，"
+                        "前者优先级最高可能静默覆盖多比特 CDC 偏斜上限（TIMING-24），请核对时钟对作用域。",
+                    )
+                has_mcp_setup = bool(re.search(r"\bset_multicycle_path\b[^\n]*-setup\b", xdc_active))
+                has_mcp_hold = bool(re.search(r"\bset_multicycle_path\b[^\n]*-hold\b", xdc_active))
+                if has_mcp_setup and not has_mcp_hold:
+                    _add_issue(
+                        issues,
+                        "D4",
+                        "WARN",
+                        rel_xdc,
+                        "模块 XDC 包含 set_multicycle_path -setup 但缺少配对 -hold，可能导致保持沿右移并引发布线拥塞。",
+                    )
                 clocks = manifest.get("clocks") or {}
                 if isinstance(clocks, dict) and clocks:
                     for line in xdc_active.splitlines():

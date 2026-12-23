@@ -106,6 +106,136 @@ def parse_drc_report(path: Path):
     return counts
 
 
+_OOC_CRITICAL_IDS = frozenset({
+    "LUTLP-1", "TIMING-14", "TIMING-17", "TIMING-20", "TIMING-23", "TIMING-24", "TIMING-27", "TIMING-47",
+    "CDC-1", "CDC-4", "CDC-6", "CDC-7", "CDC-10", "CDC-11", "CDC-12", "CDC-13",
+    "SYNTH-6", "SYNTH-11", "SYNTH-12", "SYNTH-13", "DPIP-1", "DPOP-1", "DPOP-2",
+    "REQP-1839", "REQP-1840", "PDRC-153", "ULMTCS-1",
+})
+
+
+def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
+    """非破坏性解析增强 OOC 审计报告及 run_synth.log 中的硬核流水退化告警。"""
+    summary_parts: list[str] = []
+    alerts: list[str] = []
+    detail: dict = {
+        "max_logic_level": None,
+        "unique_control_sets": None,
+        "uram_no_pipe": 0,
+        "bram_no_oreg": 0,
+        "dsp_no_mreg_or_preg": 0,
+        "critical_rule_hits": {},
+    }
+
+    # 1. rda_logic_levels.json (report_design_analysis -logic_level_distribution -json)
+    rda_json = reports_dir / "rda_logic_levels.json"
+    if rda_json.is_file():
+        try:
+            payload = json.loads(rda_json.read_text(encoding="utf-8-sig"))
+            max_lvl = None
+            def _scan_levels(obj):
+                nonlocal max_lvl
+                if isinstance(obj, dict):
+                    for k, v in obj.items():
+                        if isinstance(k, str) and re.fullmatch(r"\d+", k.strip()):
+                            try:
+                                cnt = int(v)
+                            except (TypeError, ValueError):
+                                cnt = 0
+                            if cnt > 0:
+                                lvl = int(k.strip())
+                                max_lvl = lvl if max_lvl is None else max(max_lvl, lvl)
+                        elif isinstance(k, str) and re.fullmatch(r"(\d+)\s*-\s*(\d+)", k.strip()):
+                            m_rng = re.fullmatch(r"(\d+)\s*-\s*(\d+)", k.strip())
+                            try:
+                                cnt = int(v)
+                            except (TypeError, ValueError):
+                                cnt = 0
+                            if cnt > 0 and m_rng:
+                                lvl = int(m_rng.group(2))
+                                max_lvl = lvl if max_lvl is None else max(max_lvl, lvl)
+                        else:
+                            _scan_levels(v)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        _scan_levels(item)
+            _scan_levels(payload)
+            if max_lvl is not None:
+                detail["max_logic_level"] = max_lvl
+                summary_parts.append(f"最大逻辑级数分布上限 {max_lvl} 级（[rda_logic_levels.json](reports/rda_logic_levels.json)）")
+        except (OSError, ValueError):
+            pass
+
+    # 2. control_sets.rpt
+    cs_path = reports_dir / "control_sets.rpt"
+    if cs_path.is_file():
+        cs_text = cs_path.read_text(encoding="utf-8-sig", errors="replace")
+        m_cs = re.search(r"Number of unique control sets:\s*(\d+)", cs_text, re.I)
+        if m_cs:
+            detail["unique_control_sets"] = int(m_cs.group(1))
+            summary_parts.append(f"唯一控制集 {m_cs.group(1)} 个（[control_sets.rpt](reports/control_sets.rpt)）")
+
+    # 3. methodology.rpt & drc.rpt critical rule IDs
+    for rpt_name in ("methodology.rpt", "drc.rpt"):
+        rpt_path = reports_dir / rpt_name
+        if not rpt_path.is_file():
+            continue
+        rpt_text = rpt_path.read_text(encoding="utf-8-sig", errors="replace")
+        for rule_id, cnt in re.findall(
+            r"^\|\s*([A-Z]+-\d+)\s*\|\s*(?:Error|Critical Warning|Warning)\s*\|[^|]+\|\s*(\d+)\s*\|$",
+            rpt_text,
+            re.M | re.I,
+        ):
+            rid = rule_id.upper()
+            n = int(cnt)
+            if rid in _OOC_CRITICAL_IDS and n > 0:
+                detail["critical_rule_hits"][rid] = detail["critical_rule_hits"].get(rid, 0) + n
+    if detail["critical_rule_hits"]:
+        hit_str = ", ".join(f"`{k}`×{v}" for k, v in sorted(detail["critical_rule_hits"].items()))
+        summary_parts.append(f"Methodology/DRC 高危命中：{hit_str}")
+        alerts.append(f"Methodology/DRC 高危命中 {hit_str}")
+
+    # 4. run_synth.log hidden hard-block pipeline degradation ([Synth 8-6057]/[Synth 8-7052]/DSP MREG=0|PREG=0)
+    if log_path is not None and log_path.is_file():
+        log_text = log_path.read_text(encoding="utf-8-sig", errors="replace")
+        uram_cnt = len(re.findall(r"\[Synth 8-6057\]", log_text))
+        bram_cnt = len(re.findall(r"\[Synth 8-7052\]", log_text))
+        dsp_no_pipe = 0
+        in_dsp_table = False
+        for ln in log_text.splitlines():
+            if "DSP: Preliminary Mapping Report" in ln:
+                in_dsp_table = True
+                continue
+            if in_dsp_table:
+                if ln.startswith("Report ") or (ln.strip() and not ln.startswith(("|", "+", "-"))):
+                    in_dsp_table = False
+                    continue
+                if ln.startswith("|"):
+                    cells = [c.strip() for c in ln.strip("|").split("|")]
+                    # Columns: Module Name | Mapping | A Size | B Size | C Size | D Size | P Size | AREG | BREG | CREG | DREG | ADREG | MREG | PREG
+                    if len(cells) >= 14 and cells[12].isdigit() and cells[13].isdigit():
+                        if cells[12] == "0" or cells[13] == "0":
+                            dsp_no_pipe += 1
+        detail["uram_no_pipe"] = uram_cnt
+        detail["bram_no_oreg"] = bram_cnt
+        detail["dsp_no_mreg_or_preg"] = dsp_no_pipe
+        if uram_cnt:
+            alerts.append(f"[Synth 8-6057] URAM 无流水×{uram_cnt}")
+        if bram_cnt:
+            alerts.append(f"[Synth 8-7052] BRAM 未吸收输出寄存器×{bram_cnt}")
+        if dsp_no_pipe:
+            alerts.append(f"DSP48 映射 MREG=0 或 PREG=0×{dsp_no_pipe}")
+        if uram_cnt or bram_cnt or dsp_no_pipe:
+            summary_parts.append(
+                f"硬核流水日志扫描：URAM无流水 `{uram_cnt}` / BRAM缺OREG `{bram_cnt}` / DSP缺MREG|PREG `{dsp_no_pipe}`"
+            )
+
+    detail["summary_parts"] = summary_parts
+    detail["alerts"] = alerts
+    detail["has_any"] = bool(summary_parts)
+    return detail
+
+
 def _clock_desc(module: Path, manifest: dict | None) -> str:
     clocks = (manifest or {}).get("clocks")
     if isinstance(clocks, dict) and clocks:
@@ -134,6 +264,9 @@ def cmd_update_synth(args) -> int:
 
     log_path = getattr(args, "log", None) or (module.parent / "build" / module.name / "synth/run_synth.log")
     log_counts = parse_synth_log_counts(log_path)
+    ooc_audit = parse_ooc_audit_findings(reports_dir, log_path)
+    if ooc_audit["alerts"]:
+        print(f"[WARN] OOC 左移审计发现需核查项: {'; '.join(ooc_audit['alerts'])}", file=sys.stderr)
 
     out_path = module / "synth/synth.md"
     preserved_synth = _extract_tail_sections(out_path, ("## 3. CDC 与告警说明", "## 4. 阶段限制"))
@@ -183,8 +316,10 @@ def cmd_update_synth(args) -> int:
         gate_val = f"`{err_cnt} / {cw_cnt} / {warn_cnt} / {fail_total} ({timing['setup_tot']})`"
 
     existing_sec3 = preserved_synth.get("## 3. CDC 与告警说明", "")
-    if existing_sec3 and not any(ph in existing_sec3 for ph in ("未运行", "待运行", "待补充")):
-        sec3_block = existing_sec3
+    existing_body = re.sub(r"^## 3\. CDC 与告警说明\s*", "", existing_sec3).strip()
+    if existing_body and not any(ph in existing_body for ph in ("未运行", "待运行", "待补充")):
+        cleaned_body = re.sub(r"(?:\r?\n)*-\s*\*\*OOC 左移审计\*\*：[^\n]*", "", existing_body).strip()
+        sec3_block = f"## 3. CDC 与告警说明\n\n{cleaned_body}"
     else:
         if cdc_path.is_file():
             cdc_note = "多时钟域模块，详见 [cdc.rpt](reports/cdc.rpt)。"
@@ -195,6 +330,8 @@ def cmd_update_synth(args) -> int:
         else:
             cdc_note = "单时钟域，无跨时钟域路径。"
         sec3_block = f"## 3. CDC 与告警说明\n\n{cdc_note}"
+    if ooc_audit["summary_parts"]:
+        sec3_block += "\n\n- **OOC 左移审计**：" + "；".join(ooc_audit["summary_parts"]) + "。"
 
     util_link = "[utilization.rpt](reports/utilization.rpt)" if (reports_dir / "utilization.rpt").is_file() else "-"
     tim_link = "[timing_summary.rpt](reports/timing_summary.rpt)" if (reports_dir / "timing_summary.rpt").is_file() else "-"

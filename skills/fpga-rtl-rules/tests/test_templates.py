@@ -222,7 +222,7 @@ class TemplateRulesTests(unittest.TestCase):
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
         self.assertEqual(len(CORE_RULES), 54)
-        self.assertEqual(len(HABITS_RULES), 24)
+        self.assertEqual(len(HABITS_RULES), 29)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
@@ -1380,6 +1380,126 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertIn('a_meta', ve_v27)
             self.assertIn('st_meta', ve_v27)
             self.assertEqual(len(out_ve['V28']), 2)
+
+    def test_v29_to_v33_and_r09_wildcard(self):
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+
+        cli = ROOT / 'scripts/fsk_wb.py'
+        with TemporaryDirectory() as tmp:
+            bad_sv = (
+                "// Author : FSK\n"
+                "module m # (\n"
+                "                parameter   int                                     CLK_FREQ_HZ =   100_000_000\n"
+                ") (\n"
+                "    input       logic                                               i_clk,\n"
+                "    input       logic                                               i_en,\n"
+                "    input       logic   [7:0]                                       i_a,\n"
+                "    input       logic   [7:0]                                       i_b,\n"
+                "    output      logic                                               o_clk_gated,\n"
+                "    output      logic   [7:0]                                       o_q\n"
+                ");\n"
+                "                localparam  int                                     TICK_CYC    =   CLK_FREQ_HZ / 50;\n"
+                "                logic   [7:0]                                       q_r;\n"
+                "                logic   [7:0]                                       bcd_d;\n"
+                "assign o_clk_gated  =   i_clk & i_en;\n"
+                "assign bcd_d        =   i_a % 10;\n"
+                "assign o_q          =   i_a / i_b;\n"
+                "function logic [7:0] bad_fn (input logic [7:0] x);\n"
+                "    return x;\n"
+                "endfunction\n"
+                "initial begin\n"
+                "    q_r = 8'd0;\n"
+                "end\n"
+                "always_comb begin\n"
+                "    casex (i_a) // synopsys full_case\n"
+                "        8'b1xxxxxxx: q_r = 8'd1;\n"
+                "        default:     q_r = (i_a === 8'd0) ? 8'd2 : 8'd3;\n"
+                "    endcase\n"
+                "end\n"
+                "always_ff @( posedge i_clk ) begin\n"
+                "    q_r <= #1 i_a;\n"
+                "end\n"
+                "always_ff @( negedge i_clk ) begin\n"
+                "    q_r <= i_b;\n"
+                "end\n"
+                "sub u_sub (.*);\n"
+                "endmodule\n"
+            )
+            good_sv = (
+                "// Author : FSK\n"
+                "module m # (\n"
+                "                parameter   int                                     CLK_FREQ_HZ =   100_000_000\n"
+                ") (\n"
+                "    input       logic                                               i_clk,\n"
+                "    input       logic   [7:0]                                       i_a,\n"
+                "    output      logic                                               o_clk,\n"
+                "    output      logic   [7:0]                                       o_q\n"
+                ");\n"
+                "                localparam  int                                     TICK_CYC    =   CLK_FREQ_HZ / 50;\n"
+                "                logic   [7:0]                                       q_r;\n"
+                "                logic   [7:0]                                       mem [0:3];\n"
+                "                logic   [7:0]                                       profile_clk_val;\n"
+                "assign o_clk            =   i_clk;\n"
+                "assign profile_clk_val  =   i_a & 8'h0F;\n"
+                "assign o_q              =   i_a % 10;\n"
+                "function automatic logic [7:0] good_fn (input logic [7:0] x);\n"
+                "    return x;\n"
+                "endfunction\n"
+                "`ifdef SIM_INIT_X\n"
+                "initial begin\n"
+                "    mem[0] = 8'hxx;\n"
+                "end\n"
+                "`endif\n"
+                "initial begin\n"
+                "    $readmemh(\"rom.hex\", mem);\n"
+                "end\n"
+                "always_comb begin\n"
+                "    casez (i_a)\n"
+                "        8'b1???????: q_r = 8'd1;\n"
+                "        default:     q_r = 8'd0;\n"
+                "    endcase\n"
+                "end\n"
+                "always_ff @( posedge i_clk ) begin\n"
+                "    q_r <= i_a;\n"
+                "end\n"
+                "// WAIVE[V32]: 经评审的半周期外设采样路径\n"
+                "always_ff @( negedge i_clk ) begin\n"
+                "    q_r <= i_a;\n"
+                "end\n"
+                "`ifndef SYNTHESIS\n"
+                "assert property (@(posedge i_clk) (o_q === 8'd0));\n"
+                "`endif\n"
+                "endmodule\n"
+            )
+            rules = ['R09', 'V29', 'V30', 'V31', 'V32', 'V33']
+            p_bad = Path(tmp) / 'bad.sv'
+            p_good = Path(tmp) / 'good.sv'
+            p_bad.write_text(bad_sv, encoding='utf-8', newline='\n')
+            p_good.write_text(good_sv, encoding='utf-8', newline='\n')
+
+            def run_set(path):
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', *sum([['--rule', r] for r in rules], []),
+                     '--json', '--root', tmp, str(path)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return {r['rule_id']: r['findings'] for r in out['files'][0]['rules']}
+
+            bad_res = run_set(p_bad)
+            self.assertEqual(len(bad_res['R09']), 1)
+            self.assertEqual(bad_res['R09'][0]['warning_level'], 'serious')
+            self.assertEqual(len(bad_res['V29']), 2)  # casex + full_case
+            self.assertEqual(len(bad_res['V30']), 3)  # #1 + === + initial
+            self.assertEqual(len(bad_res['V31']), 1)  # static function
+            self.assertEqual(len(bad_res['V32']), 2)  # gated clk + mixed negedge
+            self.assertEqual(len(bad_res['V33']), 1)  # i_a / i_b (NOT % 10, NOT CLK_FREQ_HZ / 50)
+
+            good_res = run_set(p_good)
+            for rid in rules:
+                self.assertEqual(good_res[rid], [], f'{rid} unexpected findings: {good_res[rid]}')
 
 
 if __name__ == '__main__':

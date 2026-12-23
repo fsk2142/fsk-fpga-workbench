@@ -413,6 +413,98 @@ class WorkbenchHardeningTests(unittest.TestCase):
                 self.assertNotIn("Traceback", proc.stderr)
                 self.assertNotIn("AttributeError", proc.stderr)
 
+    def test_ooc_shift_left_audit_and_xdc_warnings(self):
+        with TemporaryDirectory() as tmp:
+            sub = Path(tmp) / "sub_ooc"
+            subprocess.run([sys.executable, "-B", str(CLI), "new", "--kind", "subsystem", "--subsystem", str(sub)], check=True)
+            subprocess.run(
+                [sys.executable, "-B", str(CLI), "new", "--kind", "module", "--subsystem", str(sub), "--name", "m1", "--clock", "i_clk=5"],
+                check=True,
+            )
+            m1 = sub / "m1"
+            # New run_synth.tcl template includes isolated catch OOC audit reports without invalid -json on high_fanout
+            tcl_txt = (m1 / "synth/run_synth.tcl").read_text(encoding="utf-8")
+            self.assertIn("rda_logic_levels.json", tcl_txt)
+            self.assertIn("high_fanout.rpt", tcl_txt)
+            self.assertNotIn("report_high_fanout_nets -timing -load_types -max_nets 25 -json", tcl_txt)
+
+            # Populate OOC reports + synthetic run_synth.log with URAM/BRAM/DSP degradation
+            rep = m1 / "synth/reports"
+            rep.mkdir(parents=True, exist_ok=True)
+            (rep / "utilization.rpt").write_text(
+                "| CLB LUTs* | 500 | 0 | 100000 |\n| CLB Registers | 600 | 0 | 200000 |\n"
+                "| Register as Latch | 0 |\n| Block RAM Tile | 2 |\n| DSPs | 4 |\n",
+                encoding="utf-8",
+            )
+            (rep / "timing_summary.rpt").write_text(
+                "Design Timing Summary\n---------------------\n"
+                "  0.500  0.000  0  500  0.050  0.000  0  500  1.500  0.000  0  100\n"
+                "Logic Levels: 8\n",
+                encoding="utf-8",
+            )
+            (rep / "rda_logic_levels.json").write_text('{"distribution": {"0-3": 100, "4-8": 20, "9-12": 0}}\n', encoding="utf-8")
+            (rep / "control_sets.rpt").write_text("Number of unique control sets: 14\n", encoding="utf-8")
+            (rep / "methodology.rpt").write_text(
+                "| TIMING-14 | Critical Warning | LUT on clock tree | 1 |\n"
+                "| SYNTH-6   | Warning          | BRAM no output reg | 2 |\n",
+                encoding="utf-8",
+            )
+            log_dir = sub / "build/m1/synth"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            (log_dir / "run_synth.log").write_text(
+                "WARNING: [Synth 8-6057] Memory: \"u_buf\" merged into block (URAM288) with 0 pipeline\n"
+                "INFO: [Synth 8-7052] The timing for the instance u_ram can be improved\n"
+                "DSP: Preliminary Mapping Report\n"
+                "| Module Name | Mapping | A Size | B Size | C Size | D Size | P Size | AREG | BREG | CREG | DREG | ADREG | MREG | PREG |\n"
+                "| m1          | A*B     | 18     | 18     | -      | -      | 36     | 1    | 1    | -    | -    | -     | 0    | 1    |\n"
+                "10 Infos, 2 Warnings, 0 Critical Warnings and 0 Errors encountered.\n",
+                encoding="utf-8",
+            )
+            upd = subprocess.run(
+                [sys.executable, "-B", str(CLI), "doc", "update-synth", str(m1)],
+                capture_output=True, text=True, encoding="utf-8", check=True,
+            )
+            self.assertIn("OOC 左移审计发现需核查项", upd.stderr)
+            self.assertIn("[Synth 8-6057]", upd.stderr)
+            self.assertIn("DSP48 映射 MREG=0 或 PREG=0", upd.stderr)
+            synth_md = (m1 / "synth/synth.md").read_text(encoding="utf-8")
+            self.assertIn("**结论**：PASS", synth_md)
+            self.assertIn("OOC 左移审计", synth_md)
+            self.assertIn("唯一控制集 14 个", synth_md)
+            self.assertIn("`TIMING-14`×1", synth_md)
+
+            # Doctor D4 XDC-02 & XDC-04 warnings
+            xdc = m1 / "synth/m1.xdc"
+            xdc.write_text(
+                "create_clock -period 5.0 -name i_clk [get_ports i_clk]\n"
+                "set_clock_groups -asynchronous -group [get_clocks i_clk] -group [get_clocks i_clk_b]\n"
+                "set_max_delay -datapath_only -from [get_cells a] -to [get_cells b] 5.0\n"
+                "set_multicycle_path 2 -setup -from [get_cells c] -to [get_cells d]\n",
+                encoding="utf-8",
+            )
+            doc_xdc = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(m1), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            d4_msgs = "\n".join(i["message"] for i in doc_xdc["issues"] if i["code"] == "D4")
+            self.assertIn("TIMING-24", d4_msgs)
+            self.assertIn("set_multicycle_path -setup", d4_msgs)
+
+            # Adding matching -hold clears the multicycle warning
+            xdc.write_text(
+                "create_clock -period 5.0 -name i_clk [get_ports i_clk]\n"
+                "set_multicycle_path 2 -setup -from [get_cells c] -to [get_cells d]\n"
+                "set_multicycle_path 1 -hold -from [get_cells c] -to [get_cells d]\n",
+                encoding="utf-8",
+            )
+            doc_xdc_ok = json.loads(subprocess.run(
+                [sys.executable, "-B", str(CLI), "doctor", str(m1), "--skip-core", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            ).stdout)
+            d4_ok_msgs = "\n".join(i["message"] for i in doc_xdc_ok["issues"] if i["code"] == "D4")
+            self.assertNotIn("set_multicycle_path", d4_ok_msgs)
+            self.assertNotIn("TIMING-24", d4_ok_msgs)
+
 
 if __name__ == "__main__":
     unittest.main()
