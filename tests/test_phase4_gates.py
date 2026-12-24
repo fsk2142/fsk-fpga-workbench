@@ -265,6 +265,39 @@ class PackageConsistencyTests(unittest.TestCase):
                 d5_b,
             )
 
+    def test_is_package_forbidden_on_subsystem_and_board_manifests(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            sub = make_subsystem(base, "sub_pkg")
+            update_manifest(sub, is_package=True)
+            report_sub, _rc = doctor_json(sub)
+            d5_sub = [
+                i for i in report_sub["issues"]
+                if i["code"] == "D5"
+                and i["severity"] == "ERROR"
+                and "is_package" in i["message"]
+            ]
+            self.assertTrue(d5_sub, report_sub["issues"])
+            self.assertTrue(
+                any("仅 kind=module 的纯包模块允许设置 is_package: true。" in i["message"] for i in d5_sub),
+                d5_sub,
+            )
+
+            board = make_board(sub, "b_pkg")
+            update_manifest(board, is_package=True)
+            report_b, _rc_b = doctor_json(board)
+            d5_b = [
+                i for i in report_b["issues"]
+                if i["code"] == "D5"
+                and i["severity"] == "ERROR"
+                and "is_package" in i["message"]
+            ]
+            self.assertTrue(d5_b, report_b["issues"])
+            self.assertTrue(
+                any("仅 kind=module 的纯包模块允许设置 is_package: true。" in i["message"] for i in d5_b),
+                d5_b,
+            )
+
     def test_normal_module_with_only_package_rtl_gets_is_package_hint(self):
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
@@ -554,16 +587,21 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
 class DownstreamSkillLinkTests(unittest.TestCase):
     def test_downstream_three_skill_reference_links_exist(self):
         expected = {
-            "fpga-synth-audit": "references/xdc-and-qor-playbook.md",
-            "fpga-verif-flow": "references/dfv-and-anti-isomorphic.md",
-            "fpga-handoff-release": "references/subsystem-integration-power-reset.md",
+            "fpga-synth-audit": ("references/xdc-and-qor-playbook.md",),
+            "fpga-verif-flow": ("references/dfv-and-anti-isomorphic.md",),
+            "fpga-handoff-release": (
+                "references/subsystem-integration-power-reset.md",
+                "references/board-bringup-ila-sop.md",
+            ),
         }
-        for skill, rel_doc in expected.items():
+        for skill, rel_docs in expected.items():
             with self.subTest(skill=skill):
                 skill_dir = PLUGIN_ROOT / "skills" / skill
                 skill_md = skill_dir / "SKILL.md"
                 self.assertTrue(skill_md.is_file(), skill_md)
-                self.assertTrue((skill_dir / rel_doc).is_file(), skill_dir / rel_doc)
+                for rel_doc in rel_docs:
+                    with self.subTest(skill=skill, doc=rel_doc):
+                        self.assertTrue((skill_dir / rel_doc).is_file(), skill_dir / rel_doc)
                 self.assertEqual(hygiene.find_broken_md_links(skill_md), [])
 
 

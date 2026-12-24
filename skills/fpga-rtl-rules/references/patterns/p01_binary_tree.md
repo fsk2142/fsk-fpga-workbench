@@ -18,7 +18,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 参数化平衡二叉归约核心：N 个候选逐层收敛，深度 ceil(log2(N))
@@ -88,7 +88,7 @@ end
 
 ## 4. 落地与验收
 
-1. 先执行 `fsk_wb.py new --template` 生成十节骨架，再将本片段迁入目标模块。
+1. 先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，再将本片段迁入目标模块。
 2. 运行 `fsk_wb.py tidy --apply` 完成排版自动机修正，再执行 `core` 与 `habits` 静态门禁。
 3. 运行 OOC 综合后执行 `fsk_wb.py doc update-synth`，确认 `rda_logic_levels.json` 最大逻辑级数满足单拍预算。
 4. 核对 `run_synth.log` 无 `[Synth 8-6057]`/`[Synth 8-7052]` 硬核退化，并检查 `timing_summary.rpt` 中树路径逻辑级数。

@@ -212,14 +212,6 @@ def _check_package_consistency(mod_dir: Path, rel_mod: str, manifest: dict,
     """Verify is_package metadata against kind/rtl declarations, or suggest it."""
     marker_rel = _join_rel(rel_mod, MARKER)
     if manifest.get("is_package"):
-        if manifest.get("kind") != "module":
-            _add_issue(
-                issues,
-                "D5",
-                "ERROR",
-                marker_rel,
-                f"manifest 设 is_package=true 但 kind='{manifest.get('kind')}'；仅 kind=module 的纯包模块允许 is_package。",
-            )
         expected_names = []
         for candidate in (mod_dir.name, manifest.get("top")):
             if isinstance(candidate, str) and candidate.strip():
@@ -918,13 +910,13 @@ def _check_board_prj(board_dir: Path, root: Path, issues, rtl_index: dict):
     for field in ("top", "part", "spec"):
         if not manifest.get(field):
             _add_issue(issues, "D5", "ERROR", _join_rel(rel_b, MARKER), f"板级工程缺少 '{field}' 字段。")
-    if manifest.get("is_package") and manifest.get("kind") != "module":
+    if manifest.get("is_package"):
         _add_issue(
             issues,
             "D5",
             "ERROR",
             _join_rel(rel_b, MARKER),
-            f"manifest 设 is_package=true 但 kind='{manifest.get('kind')}'；仅 kind=module 的纯包模块允许 is_package。",
+            "仅 kind=module 的纯包模块允许设置 is_package: true。",
         )
 
     for req_file in BOARD_REQUIRED_FILES:
@@ -1118,6 +1110,14 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
     else:
         if not manifest or manifest.get("kind") != "subsystem":
             _add_issue(issues, "D5", "ERROR", ".", "子系统根目录缺少有效的 .fpga-workbench.json (kind=subsystem)。")
+        elif manifest.get("is_package"):
+            _add_issue(
+                issues,
+                "D5",
+                "ERROR",
+                MARKER,
+                "仅 kind=module 的纯包模块允许设置 is_package: true。",
+            )
         for req_file in SUBSYSTEM_REQUIRED_FILES:
             if not (root / req_file).is_file():
                 _add_issue(issues, "D1", "ERROR", req_file, f"MISSING：缺少子系统必选文件 '{req_file}'。")

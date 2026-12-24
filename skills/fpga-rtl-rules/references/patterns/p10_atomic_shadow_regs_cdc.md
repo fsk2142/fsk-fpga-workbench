@@ -19,7 +19,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 控制域：整组配置打包后锁存到 hold_cfg，提交期间保持绝对稳定
@@ -112,7 +112,7 @@ always_ff @(posedge i_core_clk) active_cfg <= shadow_cfg;
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. XDC 中不得对 `xpm_cdc_handshake` 相关时钟对叠加 `set_clock_groups -asynchronous`。
 4. 仿真覆盖提交中重入、帧中提交、跨域延迟与复位恢复，确认无半帧配置撕裂。

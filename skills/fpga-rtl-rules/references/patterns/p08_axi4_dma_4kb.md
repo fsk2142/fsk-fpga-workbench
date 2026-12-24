@@ -18,7 +18,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 4KB 拆包常量：每拍字节数与单突发字节上限，全部定宽防截断
@@ -141,7 +141,7 @@ assign o_wlast = (w_beat_cnt == o_awlen);
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖 4KB 边界附近、最大突发、软停机热复位与全部在途响应回收。
 4. 核对 `run.do` 输出与 `fsk_wb.py doc update-verif`，确认无 4KB 跨界协议错误。

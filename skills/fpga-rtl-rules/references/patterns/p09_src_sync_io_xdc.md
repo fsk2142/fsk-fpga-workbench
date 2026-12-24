@@ -19,7 +19,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 接收侧双沿采样：按位 IDDR 将 DDR 总线拆成上下半拍，再寄存到单沿域
@@ -109,7 +109,7 @@ set_output_delay -clock rgmii_tx_clk_out -max 1.0 [get_ports {o_rgmii_txd[*]}]
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成十节骨架，将原语封装放入对应器件架构目录。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成十节骨架，将原语封装放入对应器件架构目录。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. OOC 综合后运行 `fsk_wb.py doctor --json`，确认 XDC 成对双沿约束与时钟组完整。
 4. 仿真覆盖上电复位、随机背压与双沿采样相位，确认 IDDR 上下半拍对齐。

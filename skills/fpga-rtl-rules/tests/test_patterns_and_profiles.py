@@ -28,6 +28,8 @@ EXPECTED_PATTERNS = {
     "p15_stream_parse_crc.md",
     "p16_fixedpt_2d_pad.md",
     "p17_io_debounce_obs.md",
+    "p18_ddr_mig_axi4.md",
+    "p19_serial_periph_io.md",
 }
 EXPECTED_PROFILES = {"cdc_rdc_xpm.md", "sys_ipi_ssi_versal.md"}
 ALLOWED_PROFILES = {"DATAPATH", "BUS_PROTO", "CTRL_FSM", "MEM_FIFO", "CDC_RDC", "SYS_INT"}
@@ -130,6 +132,44 @@ class PatternAndProfileTests(unittest.TestCase):
                             self.assertRegex(line, r"[\u3400-\u9fff]", f"{path.name} 正面注释缺少中文: {line}")
                             has_cn_comment = True
                     self.assertTrue(has_cn_comment, f"{path.name} 正面代码块缺少中文注释")
+
+    def test_pattern_cards_fsk_wb_new_commands_are_complete(self):
+        for path in sorted(PATTERNS_DIR.glob("*.md")):
+            text = path.read_text(encoding="utf-8")
+            commands = re.findall(r"fsk_wb\.py new\b[^\n`]*", text)
+            self.assertTrue(commands, f"{path.name} 缺少 fsk_wb.py new 命令")
+            for command in commands:
+                with self.subTest(pattern=path.name, command=command):
+                    self.assertRegex(
+                        command,
+                        r"--kind\s+module\b",
+                        f"{path.name} 的 fsk_wb.py new 缺少 --kind module: {command}",
+                    )
+                    self.assertRegex(
+                        command,
+                        r"--subsystem\s+\S+",
+                        f"{path.name} 的 fsk_wb.py new 缺少 --subsystem: {command}",
+                    )
+                    self.assertRegex(
+                        command,
+                        r"--name\s+\S+",
+                        f"{path.name} 的 fsk_wb.py new 缺少 --name: {command}",
+                    )
+                    self.assertRegex(
+                        command,
+                        r"--clock\s+\S+",
+                        f"{path.name} 的 fsk_wb.py new 缺少 --clock: {command}",
+                    )
+                    self.assertRegex(
+                        command,
+                        r"--template\s+(?:register|fsm|axis)\b",
+                        f"{path.name} 的 fsk_wb.py new 缺少合法 --template: {command}",
+                    )
+                    self.assertNotRegex(
+                        command,
+                        r"--template(?!\s+(?:register|fsm|axis)\b)",
+                        f"{path.name} 存在裸 --template: {command}",
+                    )
 
     def test_skill_profile_routing_table_has_at_most_six_rows(self):
         text = SKILL_MD.read_text(encoding="utf-8")

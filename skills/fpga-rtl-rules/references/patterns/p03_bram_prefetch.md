@@ -18,7 +18,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 2 拍同步读 BRAM 信用预读核心：缓冲深度 BUF_D >= 读延迟 + 2
@@ -127,7 +127,7 @@ end
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成骨架，将本片段迁入模块体核心区。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成骨架，将本片段迁入模块体核心区。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 运行 OOC 综合后执行 `fsk_wb.py doc update-synth`，核对 `run_synth.log` 中 `[Synth 8-6057]`（URAM 无流水）与 `[Synth 8-7052]`（BRAM 缺输出寄存器）均为 0。
 4. 检查 `run_synth.log` 是否存在 `[Synth 8-439]` XPM 未识别告警，必要时确认 `auto_detect_xpm`。

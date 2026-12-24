@@ -16,7 +16,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 流式包处理 FSM 核心：IDLE/HDR/BODY/DRAIN 四态与异常恢复
@@ -115,7 +115,7 @@ end
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成 FSM 骨架，再迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成 FSM 骨架，再迁入本片段并按 `V9` 拆分寄存器。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖：单拍包、短头异常帧、背靠背无空闲、Early-SOF、上游 Abort 与超时退出。
 4. AXI4 Slave 场景需覆盖越界地址与非法访问，验证完整走完突发并返回 SLVERR。

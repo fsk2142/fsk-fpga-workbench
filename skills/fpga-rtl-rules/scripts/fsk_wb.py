@@ -78,6 +78,8 @@ def main(argv=None):
     commands.add_parser("clean", add_help=False, help="安全清理 build/ 与 EDA 可再生残留")
     commands.add_parser("init-skeleton", add_help=False, help="按刚性骨架补齐缺失目录与标准文档")
     commands.add_parser("run", add_help=False, help="零泄漏统一运行仿真/综合/板级工程")
+    commands.add_parser("wave-slice", add_help=False, help="将失败时刻附近的 VCD/WLF 波形切片为事件时间 JSON")
+    commands.add_parser("mutate", add_help=False, help="在隔离沙箱内执行 RTL 单点变异抽检")
     status = commands.add_parser("status", help="只读扫描模块及已有证据")
     status.add_argument("root", type=Path, nargs="?", default=Path.cwd(), help="模块或子系统根目录")
     status.add_argument("--json", action="store_true", help="输出 UTF-8 JSON")
@@ -85,7 +87,7 @@ def main(argv=None):
     core.add_argument("--core-report", type=Path, help="与该工程根对应的 core JSON 报告")
     core.add_argument("--check", action="store_true", help="即时运行一次只读 core 与 habits 检查")
 
-    if args and args[0] in {"check", "tidy", "new", "doc", "doctor", "clean", "init-skeleton", "run"}:
+    if args and args[0] in {"check", "tidy", "new", "doc", "doctor", "clean", "init-skeleton", "run", "wave-slice", "mutate"}:
         command, *tail = args
         scripts = {
             "check": CHECK,
@@ -96,6 +98,8 @@ def main(argv=None):
             "clean": SKILL / "scripts/workbench_clean.py",
             "init-skeleton": SKILL / "scripts/workbench_skeleton.py",
             "run": SKILL / "scripts/workbench_run.py",
+            "wave-slice": SKILL / "scripts/workbench_vcd_slicer.py",
+            "mutate": SKILL / "scripts/workbench_rtl_mutator.py",
         }
         if command == "check":
             semantic_tail = _semantic_profile_tail(tail)

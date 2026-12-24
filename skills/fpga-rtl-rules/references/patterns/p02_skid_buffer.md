@@ -23,7 +23,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // Full Skid 核心：输出槽 + 滑行槽，前后向组合路径全部切断
@@ -109,7 +109,7 @@ assign m_data  = s_data;
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成标准十节骨架后再迁入本片段。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架后再迁入本片段。
 2. 运行 `fsk_wb.py tidy --apply`，随后执行 `core` 与 `habits` 静态检查。
 3. OOC 综合后执行 `fsk_wb.py doc update-synth`，检查 `timing_summary.rpt` 中 ready 反向路径是否被切断。
 4. 重点核对 `m_valid` 不依赖 `m_ready`，以及停顿期 `m_data` 稳定性由仿真断言覆盖。

@@ -19,7 +19,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --template` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
 
 ```systemverilog
 // 滑窗缓冲与定宽计数：容量覆盖输入整拍与输出整拍
@@ -139,7 +139,7 @@ assign o_m_tlast  = i_s_tlast;
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --template` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖非整数比位宽、稀疏 `tkeep`、单拍包与 `tlast` 后随机反压。
 4. 确认 `m_axis_tvalid` 不组合依赖 `m_axis_tready`，且 Flush 阶段不接收下一帧。
