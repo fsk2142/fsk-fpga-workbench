@@ -1,4 +1,4 @@
-"""Unit and integration tests for the opt-in pyslang semantic lint engine (M01-M28)."""
+"""Unit and integration tests for the opt-in pyslang semantic lint engine (M01-M29)."""
 
 from contextlib import redirect_stdout
 from io import StringIO
@@ -2254,6 +2254,234 @@ endmodule
                 self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
 
 
+class SemanticRuleM29Tests(SemanticLintTestBase):
+    INTERNAL_TRI = """module sub(input logic i_a, input logic i_oe, output logic o_y);
+    assign o_y = i_oe ? i_a : 1'bz;
+endmodule
+module top(input logic i_a, input logic i_oe, output logic o_y);
+    sub u_sub(.i_a(i_a), .i_oe(i_oe), .o_y(o_y));
+endmodule
+"""
+
+    INTERNAL_TRI_UNBASED = """module sub(input logic i_oe, output logic o_y);
+    always_comb begin
+        o_y = i_oe ? 'z : 1'b0;
+    end
+endmodule
+module top(input logic i_oe, output logic o_y);
+    sub u_sub(.i_oe(i_oe), .o_y(o_y));
+endmodule
+"""
+
+    CASEZ_WILDCARD = """module sub(input logic [7:0] i_d, output logic o_y);
+    always_comb begin
+        casez (i_d)
+            8'b1???????: o_y = 1'b1;
+            default: o_y = 1'b0;
+        endcase
+    end
+endmodule
+module top(input logic [7:0] i_d, output logic o_y);
+    sub u_sub(.i_d(i_d), .o_y(o_y));
+endmodule
+"""
+
+    X_LITERAL = """module sub(input logic i_a, output logic o_y);
+    assign o_y = i_a ? 1'bx : 1'b0;
+endmodule
+module top(input logic i_a, output logic o_y);
+    sub u_sub(.i_a(i_a), .o_y(o_y));
+endmodule
+"""
+
+    INTERNAL_INOUT = """module sub(input logic i_a, inout wire io_b, output logic o_y);
+    assign o_y = i_a;
+endmodule
+module top(input logic i_a, output logic o_y);
+    wire io_b;
+    sub u_sub(.i_a(i_a), .io_b(io_b), .o_y(o_y));
+endmodule
+"""
+
+    TOP_ALLOWED = """module top(input logic i_a, input logic i_oe, inout wire io_b, output logic o_y);
+    assign o_y = i_oe ? i_a : 1'bz;
+endmodule
+"""
+
+    ARCH_SUB = """module arch_io(input logic i_a, input logic i_oe, inout wire io_b, output logic o_y);
+    assign o_y = i_oe ? i_a : 1'bz;
+endmodule
+"""
+
+    def test_m29_internal_tristate_literal_positive_and_quick(self):
+        mod = self.make_module("m29_tri", self.INTERNAL_TRI)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(all(h["warning_level"] == "serious" for h in hits), hits)
+        self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
+
+        rc_q, report_q = run_semantic(self.base, mod, "--quick")
+        self.assertEqual(rc_q, 1, report_q)
+        self.assertTrue(self.find_rule(report_q, "M29"), report_q["findings"])
+
+        mod2 = self.make_module("m29_tri_unbased", self.INTERNAL_TRI_UNBASED)
+        rc2, report2 = run_semantic(self.base, mod2)
+        self.assertEqual(rc2, 1, report2)
+        hits2 = self.find_rule(report2, "M29")
+        self.assertTrue(hits2, report2["findings"])
+
+    def test_m29_internal_inout_port_positive(self):
+        mod = self.make_module("m29_inout", self.INTERNAL_INOUT)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any("inout" in h["reason"] for h in hits), hits)
+
+    def test_m29_casez_wildcards_and_x_literal_no_false_positive(self):
+        mod = self.make_module("m29_casez", self.CASEZ_WILDCARD)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["status"], "pass", report)
+        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+
+        mod2 = self.make_module("m29_xlit", self.X_LITERAL)
+        rc2, report2 = run_semantic(self.base, mod2)
+        self.assertEqual(rc2, 0, report2)
+        self.assertFalse(self.find_rule(report2, "M29"), report2["findings"])
+
+    def test_m29_top_and_rtl_arch_exemptions(self):
+        mod = self.make_module("m29_top", self.TOP_ALLOWED)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+
+        clean_top = "module top(input logic i_a, output logic o_y);\n    assign o_y = i_a;\nendmodule\n"
+        arch_mod = self.make_module("m29_arch", clean_top, top="unused_top")
+        arch_dir = arch_mod / "rtl" / "arch"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        arch_file = arch_dir / "arch_sub.sv"
+        arch_file.write_text(self.ARCH_SUB, encoding="utf-8")
+        rc2, report2 = run_semantic(self.base, arch_mod, arch_file)
+        self.assertEqual(rc2, 0, report2)
+        self.assertFalse(self.find_rule(report2, "M29"), report2["findings"])
+
+        # Same non-arch file must be flagged, proving the exemption is path-scoped.
+        plain_file = arch_mod / "rtl" / "arch_plain.sv"
+        plain_file.write_text(self.ARCH_SUB, encoding="utf-8")
+        arch_file.unlink()
+        rc3, report3 = run_semantic(self.base, plain_file)
+        self.assertEqual(rc3, 1, report3)
+        hits3 = self.find_rule(report3, "M29")
+        self.assertGreaterEqual(len(hits3), 2, hits3)
+
+    def test_m29_waiver_support(self):
+        mod = self.make_module("m29_waive", self.INTERNAL_TRI)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(hits, report["findings"])
+        line = hits[0]["start"]["line"]
+        sv_path = mod / "rtl" / "m29_waive.sv"
+        lines = sv_path.read_text(encoding="utf-8").splitlines()
+        lines[line - 1] = lines[line - 1] + " // WAIVE[M29]: 测试豁免理由"
+        sv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        rc2, report2 = run_semantic(self.base, mod)
+        self.assertEqual(rc2, 0, report2)
+        hits2 = self.find_rule(report2, "M29")
+        self.assertTrue(hits2, report2["findings"])
+        self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
+
+    def test_m29_wire_and_logic_initializers_positive(self):
+        code = """module sub(input logic i_oe, output logic o_y);
+    wire w_io = i_oe ? 1'bz : 1'b0;
+    logic l = 'z;
+    assign o_y = w_io ? 1'b1 : l;
+endmodule
+module top(input logic i_oe, output logic o_y);
+    sub u_sub(.i_oe(i_oe), .o_y(o_y));
+endmodule
+"""
+        mod = self.make_module("m29_init", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertGreaterEqual(len(hits), 2, hits)
+        self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
+
+    def test_m29_function_return_tristate_positive(self):
+        code = """module sub(input logic i_oe, output logic o_y);
+    function automatic logic f(input logic oe);
+        return oe ? 1'bz : 1'b0;
+    endfunction
+    assign o_y = f(i_oe);
+endmodule
+module top(input logic i_oe, output logic o_y);
+    sub u_sub(.i_oe(i_oe), .o_y(o_y));
+endmodule
+"""
+        mod = self.make_module("m29_ret", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
+
+    def test_m29_wildcard_and_case_equality_no_false_positive(self):
+        code = """module sub(input logic [7:0] i_d, input logic i_pad, output logic o_y);
+    assign o_y = (i_d ==? 8'b10zzzzzz) || (i_pad === 1'bz)
+              || (i_d !=? 8'b0000_0000) || (i_pad !== 1'b0);
+endmodule
+module top(input logic [7:0] i_d, input logic i_pad, output logic o_y);
+    sub u_sub(.i_d(i_d), .i_pad(i_pad), .o_y(o_y));
+endmodule
+"""
+        mod = self.make_module("m29_eq", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+
+    def test_m29_no_manifest_multiple_top_instances_not_exempt(self):
+        code = """module top(input logic i_a, output logic o_y);
+    assign o_y = i_a;
+endmodule
+module dead_sub(input logic i_oe, output logic o_y);
+    assign o_y = i_oe ? 1'bz : 1'b0;
+endmodule
+"""
+        standalone = self.base / "m29_multi_top.sv"
+        standalone.write_text(code, encoding="utf-8")
+        rc, report = run_semantic(self.base, standalone)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(any("dead_sub" in h["reason"] for h in hits), hits)
+
+    def test_m29_ancestor_rtl_arch_path_not_exempt(self):
+        nested = self.base / "rtl" / "arch" / "outer"
+        mod = self.make_module("m29_nested", self.INTERNAL_TRI, directory=nested)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertTrue(hits, report["findings"])
+
+    def test_m29_same_line_multiple_findings_keep_column(self):
+        code = """module sub(input logic i_oe, output logic o_y0, output logic o_y1);
+    assign o_y0 = i_oe ? 1'bz : 1'b0; assign o_y1 = i_oe ? 1'bz : 1'b0;
+endmodule
+module top(input logic i_oe, output logic o_y0, output logic o_y1);
+    sub u_sub(.i_oe(i_oe), .o_y0(o_y0), .o_y1(o_y1));
+endmodule
+"""
+        mod = self.make_module("m29_col", code)
+        rc, report = run_semantic(self.base, mod)
+        self.assertEqual(rc, 1, report)
+        hits = self.find_rule(report, "M29")
+        self.assertGreaterEqual(len(hits), 2, hits)
+        self.assertEqual(len({h["start"]["col"] for h in hits}), len(hits), hits)
+
+
 class SemanticPhase3B15M25Tests(SemanticLintTestBase):
     DUAL_CLOCKS = {"i_clk_a": "10", "i_clk_b": "10"}
 
@@ -2423,10 +2651,10 @@ endmodule
         self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
         return report2
 
-    def test_rule_meta_covers_all_28_rules(self):
+    def test_rule_meta_covers_all_29_rules(self):
         import semantic_lint as engine
 
-        expected = {f"M{i:02d}" for i in range(1, 29)}
+        expected = {f"M{i:02d}" for i in range(1, 30)}
         self.assertEqual(set(engine.RULE_META), expected)
         for rule_id, meta in engine.RULE_META.items():
             with self.subTest(rule=rule_id):

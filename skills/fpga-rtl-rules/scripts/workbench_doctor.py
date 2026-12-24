@@ -25,6 +25,7 @@ from workbench_hygiene import (
     has_diagram_block,
     is_sim_stub_name,
     load_manifest,
+    resolve_dep_dir,
 )
 from workbench_schema import (
     BOARD_REQUIRED_DIRS,
@@ -150,6 +151,430 @@ def _strip_tcl_comments(text: str) -> str:
     return "\n".join(lines)
 
 
+DEP_CYCLE_MAX_DEPTH = 32
+DFV_DIRS = ("scripts", "models", "vectors")
+_ACTIVE_RTL_SUFFIXES = {".sv", ".v"}
+
+
+def _active_rtl_files(rtl_dir: Path) -> list[Path]:
+    """Synthesizable .sv/.v files under rtl/ (skip arch/, backups, stubs and tb files)."""
+    if not rtl_dir.is_dir():
+        return []
+    files = []
+    for src in sorted(rtl_dir.rglob("*")):
+        if not src.is_file() or src.name == GITKEEP:
+            continue
+        if src.suffix.lower() not in _ACTIVE_RTL_SUFFIXES:
+            continue
+        rel_parts = [p.lower() for p in src.relative_to(rtl_dir).parts[:-1]]
+        if any(
+            p == "arch" or "_bak_" in p or p.startswith("_bak_") or "_archive" in p
+            for p in rel_parts
+        ):
+            continue
+        stem = src.stem.lower()
+        if stem.startswith("tb_") or stem.endswith(("_tb", "_stub")):
+            continue
+        if is_sim_stub_name(src.name):
+            continue
+        files.append(src)
+    return files
+
+
+def _dir_has_files_ignoring_gitkeep(directory: Path) -> bool:
+    if not directory.is_dir():
+        return False
+    for entry in directory.rglob("*"):
+        if entry.is_file() and entry.name != GITKEEP:
+            return True
+    return False
+
+
+def _dfv_dirs_empty(mod_dir: Path) -> bool:
+    verif_dir = mod_dir / "verif"
+    return not any(
+        _dir_has_files_ignoring_gitkeep(verif_dir / name) for name in DFV_DIRS
+    )
+
+
+def _verif_passes(verif_md: Path) -> bool:
+    if not verif_md.is_file():
+        return False
+    try:
+        text = verif_md.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return False
+    return bool(re.search(r"\*\*结论\*\*：\s*PASS\b", text))
+
+
+def _check_package_consistency(mod_dir: Path, rel_mod: str, manifest: dict,
+                               rtl_dir: Path, issues):
+    """Verify is_package metadata against kind/rtl declarations, or suggest it."""
+    marker_rel = _join_rel(rel_mod, MARKER)
+    if manifest.get("is_package"):
+        if manifest.get("kind") != "module":
+            _add_issue(
+                issues,
+                "D5",
+                "ERROR",
+                marker_rel,
+                f"manifest 设 is_package=true 但 kind='{manifest.get('kind')}'；仅 kind=module 的纯包模块允许 is_package。",
+            )
+        expected_names = []
+        for candidate in (mod_dir.name, manifest.get("top")):
+            if isinstance(candidate, str) and candidate.strip():
+                value = candidate.strip()
+                if value not in expected_names:
+                    expected_names.append(value)
+        if expected_names:
+            pkg_re = re.compile(
+                r"\bpackage\s+(?:(?:automatic|static)\s+)?(?:%s)\s*;"
+                % "|".join(re.escape(name) for name in expected_names)
+            )
+        else:
+            pkg_re = re.compile(
+                r"\bpackage\s+(?:(?:automatic|static)\s+)?[A-Za-z_]\w*\s*;"
+            )
+        declared = False
+        for src in _active_rtl_files(rtl_dir):
+            try:
+                text = _strip_sv_comments(src.read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                continue
+            if pkg_re.search(text):
+                declared = True
+                break
+        if not declared:
+            expected = " / ".join(expected_names) or mod_dir.name
+            _add_issue(
+                issues,
+                "D5",
+                "ERROR",
+                marker_rel,
+                f"is_package=true 但 rtl/ 下活动 .sv/.v 源码未找到 'package {expected};' 声明。",
+            )
+        if manifest.get("clocks"):
+            _add_issue(
+                issues,
+                "D5",
+                "WARN",
+                marker_rel,
+                "纯包模块 is_package=true 与非空 clocks 并存，包不应声明时钟域。",
+            )
+        synth_wrapper = manifest.get("synth_wrapper")
+        if isinstance(synth_wrapper, str) and synth_wrapper.strip():
+            candidates = [
+                mod_dir / "synth" / synth_wrapper,
+                mod_dir / synth_wrapper,
+            ]
+            if not any(candidate.is_file() for candidate in candidates):
+                _add_issue(
+                    issues,
+                    "D5",
+                    "ERROR",
+                    marker_rel,
+                    f"manifest.synth_wrapper 声明的文件不存在：'{synth_wrapper}'（已查 synth/ 与模块根目录）。",
+                )
+        return
+
+    if not rtl_dir.is_dir():
+        return
+    top_rtl = [
+        p for p in sorted(rtl_dir.iterdir())
+        if p.is_file()
+        and p.name != GITKEEP
+        and p.suffix.lower() in _ACTIVE_RTL_SUFFIXES
+        and not is_sim_stub_name(p.name)
+    ]
+    if not top_rtl or not all(p.stem.lower().endswith("_pkg") for p in top_rtl):
+        return
+    combined = []
+    for path in top_rtl:
+        try:
+            combined.append(
+                _strip_sv_comments(path.read_text(encoding="utf-8-sig", errors="replace"))
+            )
+        except OSError:
+            continue
+    joined = "\n".join(combined)
+    if (
+        re.search(
+            r"\bpackage\s+(?:(?:automatic|static)\s+)?[A-Za-z_]\w*\s*;", joined
+        )
+        and not re.search(r"\bmodule\s+[A-Za-z_]\w*\b", joined)
+    ):
+        _add_issue(
+            issues,
+            "D5",
+            "WARN",
+            marker_rel,
+            'rtl/ 顶层仅包含 *_pkg.sv 且只有 package 声明无 module 声明，请补设 "is_package": true。',
+        )
+
+
+def _dep_display_name(dep_dir: Path, root: Path) -> str:
+    try:
+        return dep_dir.relative_to(root).as_posix()
+    except ValueError:
+        return dep_dir.name or dep_dir.as_posix()
+
+
+def _cycle_dedup_key(cycle_nodes: list[Path], root: Path):
+    display_keys = [_dep_display_name(item, root) for item in cycle_nodes]
+    if not display_keys:
+        return ()
+    min_pos = min(range(len(cycle_nodes)), key=lambda k: display_keys[k])
+    return tuple(cycle_nodes[min_pos:] + cycle_nodes[:min_pos])
+
+
+def _check_dep_cycles(start_dirs: list[Path], root: Path, issues):
+    """DFS manifest.deps cycles; missing dep directories are skipped silently."""
+    starts = []
+    seen_starts = set()
+    for start in start_dirs:
+        try:
+            resolved = Path(start).resolve()
+        except OSError:
+            continue
+        if resolved in seen_starts:
+            continue
+        seen_starts.add(resolved)
+        starts.append(resolved)
+    if not starts:
+        return
+
+    reported = set()
+    visiting = set()
+    visited = set()
+
+    def visit(current: Path, path: list[Path], depth: int):
+        if depth > DEP_CYCLE_MAX_DEPTH:
+            return
+        visiting.add(current)
+        path.append(current)
+        manifest = load_manifest(current) or {}
+        deps = manifest.get("deps") or []
+        if isinstance(deps, list):
+            for dep in deps:
+                dep_dir = resolve_dep_dir(current, dep)
+                if dep_dir is None:
+                    continue
+                if not (dep_dir / MARKER).is_file():
+                    continue
+                try:
+                    dep_dir = dep_dir.resolve()
+                except OSError:
+                    continue
+                if dep_dir in visiting:
+                    try:
+                        idx = path.index(dep_dir)
+                    except ValueError:
+                        idx = 0
+                    cycle = path[idx:] + [dep_dir]
+                    nodes = _cycle_dedup_key(cycle[:-1], root)
+                    if nodes in reported:
+                        continue
+                    reported.add(nodes)
+                    display = " -> ".join(
+                        _dep_display_name(item, root) for item in cycle
+                    )
+                    start_rel = _dep_display_name(path[idx], root)
+                    _add_issue(
+                        issues,
+                        "D5",
+                        "ERROR",
+                        _join_rel(start_rel, MARKER),
+                        f"manifest.deps 存在循环依赖：{display}；请打破依赖环。",
+                    )
+                    continue
+                if dep_dir in visited:
+                    continue
+                visit(dep_dir, path, depth + 1)
+        path.pop()
+        visiting.discard(current)
+        visited.add(current)
+
+    for start in starts:
+        if start in visited:
+            continue
+        visit(start, [], 0)
+
+
+def _split_tcl_tokens(line: str) -> list[str]:
+    tokens = []
+    buf = []
+    i = 0
+    n = len(line)
+    square = 0
+    brace = 0
+    in_quote = False
+    while i < n:
+        ch = line[i]
+        if in_quote:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(line[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_quote = False
+            i += 1
+            continue
+        if ch == '"' and square == 0 and brace == 0:
+            in_quote = True
+            buf.append(ch)
+        elif ch == "[":
+            square += 1
+            buf.append(ch)
+        elif ch == "]":
+            square = max(0, square - 1)
+            buf.append(ch)
+        elif ch == "{":
+            brace += 1
+            buf.append(ch)
+        elif ch == "}":
+            brace = max(0, brace - 1)
+            buf.append(ch)
+        elif ch.isspace() and square == 0 and brace == 0:
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def _normalize_xdc_expr(expr: str) -> str:
+    text = str(expr).replace("{", "").replace("}", "").replace('"', "")
+    return " ".join(text.split())
+
+
+def _extract_delay_target(tokens: list[str]) -> str:
+    idx = 1
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx].strip()
+        if tok in ("-clock", "-reference_pin"):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        if tok.startswith("[") and re.search(r"\bget_[A-Za-z0-9_]+\b", tok):
+            return _normalize_xdc_expr(tok)
+        idx += 1
+    return ""
+
+
+def _extract_delay_clock(tokens: list[str]) -> str:
+    for idx, tok in enumerate(tokens[1:], start=1):
+        if tok == "-clock" and idx + 1 < len(tokens):
+            norm = _normalize_xdc_expr(tokens[idx + 1])
+            m = re.match(r"^\[\s*get_clocks\s+(.+?)\s*\]$", norm)
+            if m:
+                inner = m.group(1).strip()
+                if not inner.startswith("-"):
+                    return inner
+            return norm
+    return ""
+
+
+def _audit_whole_clock_false_path(line: str, rel_xdc: str, issues):
+    if re.search(r"-(?:rise_from|fall_from|rise_to|fall_to|through)\b", line):
+        return
+    if re.search(r"\bget_(?:ports|pins|cells)\b", line):
+        return
+    if (
+        re.search(r"-from\s+\[\s*get_clocks\b", line)
+        and re.search(r"-to\s+\[\s*get_clocks\b", line)
+    ):
+        _add_issue(
+            issues,
+            "D4",
+            "INFO",
+            rel_xdc,
+            "set_false_path 对整对时钟施加裸虚路径（-from [get_clocks ...] 到 -to [get_clocks ...]）；"
+            "请核实是否为同源时钟误写，或对多比特 CDC 改用 set_max_delay -datapath_only + set_bus_skew 限偏斜。",
+        )
+
+
+def _check_board_xdc_audit(board_dir: Path, root: Path, issues):
+    xdc_dir = board_dir / "xdc"
+    if not xdc_dir.is_dir():
+        return
+    for xdc_path in sorted(xdc_dir.glob("*.xdc")):
+        if not xdc_path.is_file():
+            continue
+        try:
+            active = _strip_tcl_comments(
+                xdc_path.read_text(encoding="utf-8-sig", errors="replace")
+            )
+        except OSError:
+            continue
+        rel_xdc = xdc_path.relative_to(root).as_posix()
+        delay_groups = {}
+        for line in active.splitlines():
+            tokens = _split_tcl_tokens(line)
+            if not tokens:
+                continue
+            cmd = tokens[0]
+            if cmd in ("set_input_delay", "set_output_delay"):
+                if len(tokens) < 2:
+                    continue
+                target_expr = _extract_delay_target(tokens)
+                if not target_expr:
+                    continue
+                clock_expr = _extract_delay_clock(tokens)
+                edge = "fall" if "-clock_fall" in tokens[1:] else "rise"
+                flags = delay_groups.setdefault(
+                    (cmd, target_expr, clock_expr, edge),
+                    {"max": False, "min": False, "default": False},
+                )
+                has_max = "-max" in tokens[1:]
+                has_min = "-min" in tokens[1:]
+                if has_max:
+                    flags["max"] = True
+                if has_min:
+                    flags["min"] = True
+                if not has_max and not has_min:
+                    flags["default"] = True
+            elif cmd == "set_false_path":
+                _audit_whole_clock_false_path(line, rel_xdc, issues)
+        for (cmd, target_expr, clock_expr, edge), flags in delay_groups.items():
+            if flags["default"]:
+                continue
+            if flags["max"] != flags["min"]:
+                configured = "-max" if flags["max"] else "-min"
+                missing = "-min" if flags["max"] else "-max"
+                clk_part = f"（时钟 {clock_expr}）" if clock_expr else ""
+                edge_part = "下降沿（-clock_fall）" if edge == "fall" else "上升沿"
+                _add_issue(
+                    issues,
+                    "D4",
+                    "WARN",
+                    rel_xdc,
+                    f"{cmd} 对目标 {target_expr}{clk_part} 的{edge_part}约束只写了 {configured} 缺少 {missing}；"
+                    "请同时写 -max/-min，或省略两者使用默认双沿约束。",
+                )
+        edge_groups = {}
+        for cmd, target_expr, clock_expr, edge in delay_groups:
+            edge_groups.setdefault((cmd, target_expr, clock_expr), set()).add(edge)
+        for (cmd, target_expr, clock_expr), edges in edge_groups.items():
+            clk_part = f"（时钟 {clock_expr}）" if clock_expr else ""
+            if "fall" in edges and "rise" not in edges:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "WARN",
+                    rel_xdc,
+                    f"{cmd} 对 DDR 目标 {target_expr}{clk_part} 仅写了 -clock_fall 下降沿约束却缺少对应上升沿约束；"
+                    "DDR 端口须配齐上升/下降沿各 -max/-min 共 4 条约束。",
+                )
+
+
 def _lint_table_has_unchecked_or_pending(lint_raw: str) -> bool:
     for line in lint_raw.splitlines():
         if not line.startswith("|"):
@@ -187,7 +612,7 @@ def _check_part_doc_consistency(doc_path: Path, rel_doc: str, manifest_part: str
         _add_issue(issues, "D5", "WARN", rel_doc, f"报告器件 '{doc_part}' 与 manifest.part '{manifest_part}' 不一致。")
 
 
-def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
+def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict, dfv_sink=None):
     rel_mod = mod_dir.relative_to(root).as_posix()
     manifest = load_manifest(mod_dir)
     if not manifest:
@@ -261,6 +686,8 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                 rel_in_rtl = src.relative_to(rtl_dir).parts
                 if "arch" not in [p.lower() for p in rel_in_rtl]:
                     rtl_index.setdefault(src.name, []).append(rel_src)
+
+    _check_package_consistency(mod_dir, rel_mod, manifest, rtl_dir, issues)
 
     # D4: synth/ rigid check (1 module 1 XDC + required files + reports/)
     synth_dir = mod_dir / "synth"
@@ -447,6 +874,23 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict):
                 if seen_default_bin and seen_posedge_eq:
                     break
 
+    # D4: DFV independent golden model/vector dirs (jointly checked)
+    if not is_pkg:
+        verif_dir = mod_dir / "verif"
+        verif_md = verif_dir / "verif.md"
+        if _dfv_dirs_empty(mod_dir) and _verif_passes(verif_md):
+            if dfv_sink is not None:
+                dfv_sink.append(mod_dir.name)
+            else:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "INFO",
+                    _join_rel(rel_mod, "verif/verif.md"),
+                    "verif/scripts、verif/models、verif/vectors 三目录全空且验证结论为 PASS；"
+                    "建议沉淀独立参考模型（verif/models/）或静态金标向量（verif/vectors/），避免仅靠同构自证。",
+                )
+
     # D6: Evidence freshness via RTL SHA256
     lint_md = spec_dir / "lint.md"
     if lint_md.is_file() and rtl_dir.is_dir():
@@ -474,6 +918,14 @@ def _check_board_prj(board_dir: Path, root: Path, issues, rtl_index: dict):
     for field in ("top", "part", "spec"):
         if not manifest.get(field):
             _add_issue(issues, "D5", "ERROR", _join_rel(rel_b, MARKER), f"板级工程缺少 '{field}' 字段。")
+    if manifest.get("is_package") and manifest.get("kind") != "module":
+        _add_issue(
+            issues,
+            "D5",
+            "ERROR",
+            _join_rel(rel_b, MARKER),
+            f"manifest 设 is_package=true 但 kind='{manifest.get('kind')}'；仅 kind=module 的纯包模块允许 is_package。",
+        )
 
     for req_file in BOARD_REQUIRED_FILES:
         if not (board_dir / req_file).is_file():
@@ -505,6 +957,8 @@ def _check_board_prj(board_dir: Path, root: Path, issues, rtl_index: dict):
     for req_verif in BOARD_REQUIRED_VERIF_FILES:
         if not (board_dir / "verif" / req_verif).is_file():
             _add_issue(issues, "D4", "ERROR", _join_rel(rel_b, f"verif/{req_verif}"), f"MISSING：缺少板级仿真文件 '{req_verif}'。")
+
+    _check_board_xdc_audit(board_dir, root, issues)
 
     if (board_dir / "README.md").is_file():
         _check_markdown_health(board_dir / "README.md", root, issues)
@@ -651,11 +1105,15 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
     root = root.resolve(strict=True)
     issues = []
     rtl_index = {}
+    checked_containers = []
+    dfv_empty_modules = []
     manifest = load_manifest(root)
 
     if manifest and manifest.get("kind") == "module":
+        checked_containers.append(root)
         _check_module(root, root, issues, rtl_index)
     elif manifest and manifest.get("kind") == "board_prj":
+        checked_containers.append(root)
         _check_board_prj(root, root, issues, rtl_index)
     else:
         if not manifest or manifest.get("kind") != "subsystem":
@@ -686,11 +1144,26 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                     continue
                 sub_m = load_manifest(item)
                 if sub_m and sub_m.get("kind") == "module":
-                    _check_module(item, root, issues, rtl_index)
+                    checked_containers.append(item)
+                    _check_module(item, root, issues, rtl_index, dfv_sink=dfv_empty_modules)
                 elif sub_m and sub_m.get("kind") == "board_prj":
+                    checked_containers.append(item)
                     _check_board_prj(item, root, issues, rtl_index)
                 else:
                     _add_issue(issues, "D1", "ERROR", item.name, f"EXTRA：未受控或未登记的子目录 '{item.name}'。")
+
+    if dfv_empty_modules:
+        _add_issue(
+            issues,
+            "D4",
+            "INFO",
+            ".",
+            "子系统内以下模块 verif/scripts、verif/models、verif/vectors 三目录全空："
+            + "、".join(dfv_empty_modules)
+            + "；请为关键模块沉淀独立参考模型或静态金标向量，避免仅靠同构自证。",
+        )
+
+    _check_dep_cycles(checked_containers, root, issues)
 
     # D3: SSOT duplicate RTL check
     for filename, paths in sorted(rtl_index.items()):

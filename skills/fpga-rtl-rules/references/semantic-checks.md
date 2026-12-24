@@ -1,6 +1,6 @@
-# 可选语义静态检查（M01–M28，pyslang 12.3+）
+# 可选语义静态检查（M01–M29，pyslang 12.3+）
 
-本页描述 `skills/fpga-rtl-rules/tools/semantic_lint/` 下的可选语义检查引擎（共 28 条规则 `M01`–`M28`）。它默认不参与 `core`/`habits` 门禁，`format_tidy/fpga_rtl_format_check/` 与默认 `fsk_wb.py doctor` 均不导入 `pyslang`。启用前请确认 Python ≥ 3.11 且安装 `pyslang >= 12.3`。
+本页描述 `skills/fpga-rtl-rules/tools/semantic_lint/` 下的可选语义检查引擎（共 29 条规则 `M01`–`M29`）。它默认不参与 `core`/`habits` 门禁，`format_tidy/fpga_rtl_format_check/` 与默认 `fsk_wb.py doctor` 均不导入 `pyslang`。启用前请确认 Python ≥ 3.11 且安装 `pyslang >= 12.3`。
 
 ## 1. 命令与退出码
 
@@ -56,6 +56,7 @@ JSON 报告包含 `tool`、`profile: "semantic"`、`status`、`availability`（�
 | M26 | `serious` | AST (`FixedSizeUnpackedArrayType` + 组合读) | 总容量 `>= 4096` bit（或深度 `>= 64` 且总容量 `>= 1024` bit）且未声明 `ram_style = "distributed"` 的未打包数组在组合上下文（连续赋值/`always_comb`/`always @*`）中异步读取 | [p03_bram_prefetch.md](patterns/p03_bram_prefetch.md) | 可豁免 |
 | M27 | `serious` | AST (`InterfacePortSymbol` + `HierarchicalValueExpression`) | 接口端口未声明 modport；可综合 RTL 出现跨子实例层次引用（放行 modport 端口、结构体成员与 `pkg::sym`） | [rtl-constructs.md](rules/rtl-constructs.md) | 可豁免 |
 | M28 | `serious` | AST + 多轮 `paramOverrides` 展开（仅 `--sweep-params`） | 对顶层 `DEPTH`/`N`/`NUM_*`/`LANES`/`CHANNELS`/`BANKS`/`WAYS`/`ENTRIES` 整数参数最多 4 个注入 `{1, 3}` 重新展开，捕获新触发的 `M14` 或展开错误并注明失败覆盖值 | [timing-and-architecture.md](timing-and-architecture.md) | 可豁免 |
+| M29 | `serious` | AST (`PortSymbol` + 赋值/初值/Return RHS 子树字面量) | 内部子模块使用 `inout` 双向端口，或在连续赋值、过程赋值、`NetSymbol`/`VariableSymbol` 非空 `initializer` 及过程/函数 `ReturnStatement` 的 RHS 子树（含 `{N{1'bz}}`、`oe ? d : 'z`）出现三态 `z` 字面量（`countZs() > 0`，仅遍历 RHS 天然避开 `casez` 的 `?`；跳过 `==?`/`!=?`/`===`/`!==` 比较子树）；有 `manifest.top` 时豁免该顶层，无 `manifest.top` 时仅当存在唯一根 `topInstances` 才豁免其定义；同时豁免最后 `rtl` 段紧邻 `arch/` 的路径与 `stubs/amd/` | [p17_io_debounce_obs.md](patterns/p17_io_debounce_obs.md) | 可豁免 |
 
 豁免写法：在发现所在行或紧邻上方的连续 `//` 注释块写 `// WAIVE[M01]: 具体理由`。被豁免发现记录为 `status="waived"`，不触发失败；M05 不可豁免。`M12` 可达显式自保持终端态与 `M13`/`M16`/`M20`（数据寄存器）/`M25` 记录为 `status="review"`、`warning_level="info"`，退出码仍为 `0`。
 
@@ -83,7 +84,7 @@ manifest.semantic > manifest.deps 拓扑推导 > rtl/*.sv（及 .v）回退
 }
 ```
 
-- `packages`/`sources`/`incdirs` 相对模块目录；`defines` 省略时默认 `["SYNTHESIS"]`；`top_params` 转为 `PARAM=VALUE` 传入 `paramOverrides`；`use_amd_stubs` 默认 `true`；`rules` 可选，字符串列表或逗号分隔字符串，仅保留指定规则发现（省略表示全部 `M01`–`M28`）。
+- `packages`/`sources`/`incdirs` 相对模块目录；`defines` 省略时默认 `["SYNTHESIS"]`；`top_params` 转为 `PARAM=VALUE` 传入 `paramOverrides`；`use_amd_stubs` 默认 `true`；`rules` 可选，字符串列表或逗号分隔字符串，仅保留指定规则发现（省略表示全部 `M01`–`M29`）。
 - `deps` 非空且无 `semantic` 时，递归解析每个依赖（相对模块目录），先收集 `<dep>/rtl/*_pkg.sv` 再收集 `<dep>/rtl/*.sv`（跳过 `arch/`、`_bak_`、`_archive`、`tb_*`、`*_tb.sv`、`*_stub.sv`）。依赖项先查 `mod_dir/dep`，未命中且为不含 `..` 的相对路径时再查同级 `mod_dir.parent/dep`（支持 `"c2d_pkg"` 这类同级模块裸名）；两处都不存在才记录 `unresolved`（退出 `2`），不会静默跳过。
 - 模块 RTL 中 `import <pkg>::*` 引用的同级 `*_pkg/rtl/*_pkg.sv` 会自动补入闭包。
 - 目标模块先编译 `rtl/*_pkg.sv`，再编译其余 `rtl/*.sv`/`rtl/*.v`。独立文件/目录模式在没有 manifest 时编译给定文件及同目录 `*_pkg.sv`。

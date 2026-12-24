@@ -42,6 +42,32 @@ flowchart LR
 
 @@PROTOCOL@@
 
+### 6.1 编码前微架构设计卡（复杂/高频模块编码前填写）
+
+> 仅复杂、高频（`>= 150 MHz`）、多时钟或含存储/硬核路径模块在编码前填写，整卡预算 `<= 60` 行；填写规范见 `fpga-rtl-rules` 技能 `references/timing-and-architecture.md` 第 4 节，全部值使用尖括号占位并按实际工程替换。
+
+| 项目 | 编码前锁定值 |
+| --- | --- |
+| 目标器件 / 速度等级 / 画像 | `<part>` ｜ `<7S\|US+\|Versal>` ｜ profiles: `<DATAPATH/BUS_PROTO/CTRL_FSM/MEM_FIFO/CDC_RDC/SYS_INT>` |
+| 主时钟与吞吐契约 | `<clk>` = `<T>` ns（`<F>` MHz） ｜ 峰值带宽 `<BW>` ｜ 位宽 `<W>`b ｜ `II=<1\|N>` ｜ 端序 `<LE-AXIS/BE-Net>` |
+| 缓存深度与停距预算 | `T_pause=<t>` → `DEPTH=<2^k>` ｜ `PROG_FULL_TH <= DEPTH - L_up - L_rdy - L_cdc - L_out - 1 = <N>` |
+| 存储预期（同步写入 expected_resources） | FF=`<est>` / LUTRAM=`<N>` / BRAM>=`<N>`（`DOA_REG=1`，`NO_CHANGE/READ_FIRST`）/ URAM>=`<N>`（`NBPIPE>=1`） |
+| 硬核与载体锚点（XPM/原语隔离） | DSP>=`<N>`（`AREG/MREG/PREG=1`） ｜ XPM：`<xpm_fifo_async/...\|无>` ｜ 原语隔离：`rtl/arch/<无\|...>` |
+
+| 流水级 | 输入寄存 | 本拍组合操作（无串行循环/运行期除法） | 输出寄存（V9 单驱动） | 估算级数/上限 | 复位策略（热复位 vs 不复位） |
+| --- | --- | --- | --- | --- | --- |
+| S0 | `<s_axis_*>` | `<入口 Skid / 地址译码 / 边界判别>` | `<s0_meta_q, s0_vld_q>` | `<3>` / <=`<N_green>` | `<控制复位 / 数据不复位>` |
+| S1 | `<s0_*_q>` | `<BRAM 同步读或并行树归约>` | `<s1_rd_q, s1_vld_q>` | `<2>` / <=`<N_green>` | `<存储阵列禁复位 / DOA_REG=1>` |
+| S2 | `<s1_*_q>` | `<DSP 乘加 / Qm.n 舍入对称饱和>` | `<m_axis_*>` | `<4>` / <=`<N_green>` | `<同步复位 / 输出全打拍>` |
+
+| 项目 | 编码前锁定值 |
+| --- | --- |
+| 握手与流控契约 | `m_valid` 不依赖 `m_ready`（M11）；组合 `s_ready` 受复位门控（M25）；停顿期载荷冻结；单拍包/背靠背零气泡 |
+| 状态机与异常退出 | 复位态 `<ST_IDLE>`；看门狗超时 `<N>` cycles；Early-SOF/短帧/超长帧强恢复，帧级粘滞标志清零 |
+| CDC / RDC 与 XDC 契约 | 异步域 `<clk_a <-> clk_b>`；同步方式 `<XPM/2FF>`；禁异步时钟组覆盖 `set_max_delay`（TIMING-24）；单侧复位隔离 `<...>` |
+| 可观测与热复位边界 | W1C 粘滞 `<...>`；水位峰值 `<...>`；FSM 只读映射；热复位后 BRAM/URAM 用 Valid 位图或 Scrub 清空 |
+| DFV 验证与金标来源 | 独立参考模型 `verif/scripts/gen_vectors.py`（源自规格，禁抄 DUT）；独立参考模型与边界用例覆盖 4 档反压、单拍包、长度 `0/1/max/max+1`、中途热复位 |
+
 ## 7. 设计边界与未覆盖项
 
 - 目标综合器件：@@PART_DOC@@

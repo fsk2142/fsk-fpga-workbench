@@ -23,6 +23,7 @@ from workbench_schema import (
 
 MARKER = ".fpga-workbench.json"
 RTL_EXTENSIONS = {".sv", ".svh", ".v", ".vh"}
+NON_DIR_DEP_SUFFIXES = {".svh", ".vh", ".sv", ".v", ".inc"}
 
 SUBSYSTEM_FILES = set(SUBSYSTEM_REQUIRED_FILES)
 SUBSYSTEM_AUX_DIRS = set(SUBSYSTEM_REQUIRED_DIRS) | set(SUBSYSTEM_RUNTIME_DIRS)
@@ -95,6 +96,37 @@ def load_manifest(directory: Path):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def resolve_dep_dir(mod_dir: Path, dep: str) -> Path | None:
+    """Resolve a ``manifest.deps`` entry to an existing directory, or ``None``.
+
+    Mirrors ``manifest_closure.py`` semantics: non-directory file suffixes are
+    skipped, the module-local path is tried first, and bare relative names fall
+    back to a sibling directory under ``mod_dir.parent`` (e.g. ``"c2d_pkg"``).
+    """
+    if not isinstance(dep, str):
+        return None
+    text = dep.strip()
+    if not text:
+        return None
+    raw = Path(text)
+    if raw.suffix.lower() in NON_DIR_DEP_SUFFIXES:
+        return None
+    try:
+        if raw.is_absolute():
+            candidate = raw.resolve()
+            return candidate if candidate.is_dir() else None
+        candidate = (mod_dir / raw).resolve()
+        if candidate.is_dir():
+            return candidate
+        if ".." not in raw.parts and not text.startswith((".", "/", "\\")):
+            sibling = (mod_dir.parent / raw).resolve()
+            if sibling.is_dir():
+                return sibling
+    except OSError:
+        return None
+    return None
 
 
 def find_nearest_container(path: Path, stop_root: Path):

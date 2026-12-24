@@ -1,4 +1,4 @@
-"""Extended AST semantic rules for Phase 3A (M17, M21, M23, M24, M26, M27).
+"""Extended AST semantic rules (M17, M21, M23, M24, M26, M27, M29).
 
 The functions in this module operate on an ``AstRuleRunner`` instance so they
 can reuse the shared location/symbol helpers in ``ast_rules.py``.  Every rule
@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+
+
+_STUBS_DIR = Path(__file__).resolve().parent / "stubs" / "amd"
 
 
 _RESET_WORD = (
@@ -629,6 +632,254 @@ def rule_m27(runner):
                 )
 
 
+# ---- M29: internal tristate / internal inout ports --------------------------
+def _m29_is_stub_path(path: Path) -> bool:
+    try:
+        resolved = Path(path).resolve()
+        return resolved.is_relative_to(_STUBS_DIR)
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _m29_is_rtl_arch_path(path: Path) -> bool:
+    try:
+        parts = [p.lower() for p in Path(path).parts]
+    except (OSError, ValueError):
+        return False
+    rtl_indices = [i for i, part in enumerate(parts) if part == "rtl"]
+    if not rtl_indices:
+        return False
+    last_rtl = rtl_indices[-1]
+    return last_rtl + 1 < len(parts) and parts[last_rtl + 1] == "arch"
+
+
+def _m29_literal_has_z(node) -> bool:
+    value = getattr(node, "value", None)
+    if value is None:
+        return False
+    try:
+        return int(value.countZs()) > 0
+    except Exception:
+        return False
+
+
+_M29_SKIP_EQUALITY_OPS = {
+    "WildcardEquality",
+    "WildcardInequality",
+    "CaseEquality",
+    "CaseInequality",
+}
+
+
+def _m29_rhs_nodes(runner, rhs):
+    """Walk an assignment RHS while skipping wildcard/case equality subtrees."""
+    nodes = []
+    try:
+        from pyslang.ast import VisitAction
+    except Exception:
+        VisitAction = None
+
+    def visit(node):
+        nodes.append(node)
+        if (
+            VisitAction is not None
+            and _type_name(node) == "BinaryExpression"
+            and _op_name(node) in _M29_SKIP_EQUALITY_OPS
+        ):
+            return VisitAction.Skip
+        return None
+
+    try:
+        rhs.visit(visit)
+    except Exception:
+        return runner._block_nodes(rhs)
+    return nodes
+
+
+def _m29_unique_top_name(runner):
+    """Return the sole root top definition name, or None when ambiguous."""
+    try:
+        root = runner.comp.getRoot()
+        top_instances = list(getattr(root, "topInstances", []) or [])
+        if len(top_instances) != 1:
+            return None
+        inst = top_instances[0]
+        body = getattr(inst, "body", None)
+        if body is None:
+            return None
+        definition = getattr(body, "definition", None)
+        name = (
+            getattr(definition, "name", None)
+            or getattr(body, "name", None)
+            or getattr(inst, "name", None)
+        )
+        return str(name) if name else None
+    except Exception:
+        return None
+
+
+def _m29_return_exprs(runner, body, body_nodes):
+    """Collect ReturnStatement expressions in procedural and function bodies."""
+    exprs = []
+    seen = set()
+
+    def add_expr(expr):
+        if expr is None or id(expr) in seen:
+            return
+        seen.add(id(expr))
+        exprs.append(expr)
+
+    for node in body_nodes:
+        if _type_name(node) == "ReturnStatement":
+            add_expr(getattr(node, "expr", None))
+
+    def walk_scope(scope):
+        try:
+            members = list(scope)
+        except Exception:
+            return
+        for member in members:
+            name = _type_name(member)
+            if name in ("InstanceSymbol", "InstanceSymbolBase", "InstanceBodySymbol"):
+                continue
+            if name == "SubroutineSymbol":
+                for sub in runner._block_nodes(member):
+                    if _type_name(sub) == "ReturnStatement":
+                        add_expr(getattr(sub, "expr", None))
+                continue
+            if getattr(member, "isScope", False):
+                walk_scope(member)
+
+    if body is not None:
+        walk_scope(body)
+    return exprs
+
+
+def _m29_body_path(runner, body, body_nodes):
+    if body is not None:
+        loc = runner._location(getattr(body, "location", None))
+        if loc is None:
+            definition = getattr(body, "definition", None)
+            if definition is not None:
+                loc = runner._location(getattr(definition, "location", None))
+        if loc is not None:
+            return loc[0]
+    for node in body_nodes:
+        loc = runner._node_location(node) or runner._loc_of_symbol(node)
+        if loc is not None:
+            return loc[0]
+    return None
+
+
+def rule_m29(runner):
+    manifest = runner.manifest if isinstance(runner.manifest, dict) else {}
+    raw_top = manifest.get("top")
+    manifest_top = (
+        str(raw_top).strip()
+        if isinstance(raw_top, str) and raw_top.strip()
+        else None
+    )
+    fallback_top = None if manifest_top is not None else _m29_unique_top_name(runner)
+    emitted = set()
+    body_items = list(runner.body_nodes.items())
+    bodies = runner.bodies if len(runner.bodies) == len(body_items) else None
+
+    for idx, (_body_key, body_nodes) in enumerate(body_items):
+        body = bodies[idx] if bodies is not None else None
+        definition = getattr(body, "definition", None) if body is not None else None
+        def_kind = str(getattr(definition, "definitionKind", "")).split(".")[-1]
+        if def_kind and def_kind != "Module":
+            continue
+        def_name = str(
+            getattr(definition, "name", "")
+            or getattr(body, "name", "")
+            or ""
+        )
+        if manifest_top is not None:
+            if def_name == manifest_top:
+                continue
+        elif fallback_top is not None and def_name == fallback_top:
+            continue
+
+        src_path = _m29_body_path(runner, body, body_nodes)
+        if src_path is not None and (
+            _m29_is_stub_path(src_path) or _m29_is_rtl_arch_path(src_path)
+        ):
+            continue
+
+        # A) internal sub-module inout ports
+        for node in body_nodes:
+            if _type_name(node) != "PortSymbol":
+                continue
+            if str(getattr(node, "direction", "")).split(".")[-1] != "InOut":
+                continue
+            loc = runner._loc_of_symbol(node) or runner._node_location(node)
+            if loc is None:
+                continue
+            key = (loc[0], loc[1], loc[2], "inout")
+            if key in emitted:
+                continue
+            emitted.add(key)
+            port_name = getattr(node, "name", "") or "?"
+            runner._add(
+                "M29",
+                loc,
+                f"内部子模块定义 '{def_name or '?'}' 使用 inout 双向端口 '{port_name}'；"
+                "内部子模块禁止 inout，请拆分为单向 i/o/t 端口，"
+                "并在顶层或 rtl/arch/ 唯一例化 IOBUF。",
+            )
+
+        # B) tristate Z literal driven from assignment RHS subtrees only
+        rhs_roots = []
+        seen_roots = set()
+        for node in body_nodes:
+            node_name = _type_name(node)
+            if node_name == "ContinuousAssignSymbol":
+                assignment = getattr(node, "assignment", None)
+                rhs = getattr(assignment, "right", None) if assignment is not None else None
+            elif node_name == "AssignmentExpression":
+                rhs = getattr(node, "right", None)
+            elif node_name in ("NetSymbol", "VariableSymbol"):
+                rhs = getattr(node, "initializer", None)
+            elif node_name == "ReturnStatement":
+                rhs = getattr(node, "expr", None)
+            else:
+                continue
+            if rhs is None or id(rhs) in seen_roots:
+                continue
+            seen_roots.add(id(rhs))
+            rhs_roots.append(rhs)
+        for rhs in _m29_return_exprs(runner, body, body_nodes):
+            if id(rhs) in seen_roots:
+                continue
+            seen_roots.add(id(rhs))
+            rhs_roots.append(rhs)
+        for rhs in rhs_roots:
+            for sub in _m29_rhs_nodes(runner, rhs):
+                if _type_name(sub) not in (
+                    "IntegerLiteral",
+                    "UnbasedUnsizedIntegerLiteral",
+                ):
+                    continue
+                if not _m29_literal_has_z(sub):
+                    continue
+                loc = runner._node_location(sub) or runner._node_location(rhs)
+                if loc is None:
+                    continue
+                key = (loc[0], loc[1], loc[2], "tri")
+                if key in emitted:
+                    continue
+                emitted.add(key)
+                literal = str(getattr(sub, "value", "")) or "z"
+                runner._add(
+                    "M29",
+                    loc,
+                    f"内部子模块定义 '{def_name or '?'}' 用三态字面量 {literal} 驱动赋值右值；"
+                    "内部子模块禁止三态输出，请改为单向 o/t 端口，"
+                    "并在顶层或 rtl/arch/ 唯一例化 IOBUF。",
+                )
+
+
 def run(runner):
     rule_m17(runner)
     rule_m21(runner)
@@ -636,3 +887,4 @@ def run(runner):
     rule_m24(runner)
     rule_m26(runner)
     rule_m27(runner)
+    rule_m29(runner)

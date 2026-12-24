@@ -12,3 +12,4 @@ description: "核对子系统集成、板级参考工程、定版清单或交接
 - Vivado 工程目录、`.Xil/`、`.vivado-ai/`、`*.log`、`*.jou` 一律输出到 `build/`；最新实现报告归档到 `doc/reports/`，交付比特流归档到 `bit/`。
 - `README.md`、`doc/impl.md`、`doc/board_bringup.md` 实行原地覆盖写，禁止新建带日期的过程流水账 `.md`；板级实现后调用 `fsk_wb.py doc update-impl <board_prj>` 自动回填 `doc/impl.md`，实板测试证据记入 `doc/board_bringup.md` 第 2 节基线表，修订历史记入 `README.md` 第 3 节，踩坑记录记入 `doc/pitfalls.md`。
 - 交付前必须运行 `fsk_wb.py status <subsystem> --check` 与 `fsk_wb.py doctor <subsystem> --strict`，确认全部模块 `core` 与 `habits` 门禁通过、证据最新且无卫生违规。
+- 子系统拼装、公共包升级、功耗审查或上板发布前热复位签核时，按需读取 [子系统集成、功耗与热复位手册](references/subsystem-integration-power-reset.md)，并执行 `fsk_wb.py doc update-impl <board_prj> --release` 核对发布审计清零项。

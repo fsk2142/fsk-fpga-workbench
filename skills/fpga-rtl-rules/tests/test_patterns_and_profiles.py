@@ -23,6 +23,11 @@ EXPECTED_PATTERNS = {
     "p10_atomic_shadow_regs_cdc.md",
     "p11_multiclock_reset_seq_rdc.md",
     "p12_axis_gearbox_sparse_flush.md",
+    "p13_csr_regfile.md",
+    "p14_axis_arb_bcast.md",
+    "p15_stream_parse_crc.md",
+    "p16_fixedpt_2d_pad.md",
+    "p17_io_debounce_obs.md",
 }
 EXPECTED_PROFILES = {"cdc_rdc_xpm.md", "sys_ipi_ssi_versal.md"}
 ALLOWED_PROFILES = {"DATAPATH", "BUS_PROTO", "CTRL_FSM", "MEM_FIFO", "CDC_RDC", "SYS_INT"}

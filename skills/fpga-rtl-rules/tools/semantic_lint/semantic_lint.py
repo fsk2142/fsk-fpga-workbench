@@ -1,6 +1,6 @@
 """CLI entry point for the opt-in pyslang semantic lint engine.
 
-Covers M01-M28 (Phase 3A: M17/M21-M24/M26-M28; Phase 3B: M15/M16/M18-M20/M25).
+Covers M01-M29 (Phase 3A: M17/M21-M24/M26-M29; Phase 3B: M15/M16/M18-M20/M25).
 """
 
 from __future__ import annotations
@@ -161,6 +161,11 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/timing-and-architecture.md",
     },
+    "M29": {
+        "title": "内部子模块三态字面量驱动或 inout 双向端口",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p17_io_debounce_obs.md",
+    },
 }
 
 WAIVER_RE = re.compile(r"//\s*WAIVE\[([^\]]+)\]\s*:\s*(.*)$")
@@ -190,7 +195,7 @@ def _parse_rules_filter(raw):
             raise ValueError(f"非法语义规则 ID: {token!r}（示例：M01,M15）")
         if value not in RULE_META:
             raise ValueError(
-                f"非法语义规则 ID: {token!r}（未知规则 {value}，可用范围 M01-M28）"
+                f"非法语义规则 ID: {token!r}（未知规则 {value}，可用范围 M01-M29）"
             )
         selected.add(value)
     return selected or None
@@ -574,7 +579,7 @@ def _exit_code_for(report: dict) -> int:
 
 def run_cli(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="可选 pyslang 12.3+ 语义静态检查（M01-M28）。"
+        description="可选 pyslang 12.3+ 语义静态检查（M01-M29）。"
     )
     parser.add_argument("targets", nargs="+", type=Path, help="模块目录、子系统目录或 .sv/.v 文件")
     parser.add_argument("--root", type=Path, default=None, help="报告相对路径基准（工程根）")
