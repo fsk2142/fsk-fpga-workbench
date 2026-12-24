@@ -36,7 +36,7 @@ class HygieneTests(unittest.TestCase):
     def test_clean_file_is_only_pass_for_covered_rules(self):
         r = self.check()
         self.assertEqual(r['status'], 'pass_checked_rules')
-        self.assertEqual(set(r['checked_rules']), {'R01', 'R02', 'R61', 'V16'})
+        self.assertEqual(set(r['checked_rules']), {'R01', 'R02', 'R61', 'V16a', 'V16b'})
         self.assertNotIn('V15', r['checked_rules'])
 
     def test_bom_does_not_hide_fsk_author(self):
@@ -66,8 +66,8 @@ class HygieneTests(unittest.TestCase):
 
     def test_tabs_and_trailing_spaces_have_locations(self):
         r = self.check(GOOD.replace(b'module demo;', b'\tmodule demo; '))
-        hits = [x for x in r['findings'] if x['rule_id'] == 'V16']
-        self.assertEqual(len(hits), 2)
+        hits = [x for x in r['findings'] if x['rule_id'] in {'V16a', 'V16b'}]
+        self.assertEqual([x['rule_id'] for x in hits], ['V16a', 'V16b'])
         self.assertTrue(all(x['line'] == 2 for x in hits))
         self.assertEqual(hits[0]['column'], 1)
 
@@ -110,7 +110,7 @@ class HygieneTests(unittest.TestCase):
 
     def test_chinese_location_distinguishes_codepoint_and_display_columns(self):
         r = self.check(GOOD + '// 中文 \n'.encode())
-        hit = next(x for x in r['findings'] if x['rule_id'] == 'V16')
+        hit = next(x for x in r['findings'] if x['rule_id'] == 'V16b')
         self.assertEqual(hit['column'], 6)
         self.assertEqual(hit['display_column'], 8)
 
@@ -167,7 +167,7 @@ class HygieneTests(unittest.TestCase):
         r = json.loads(p.stdout)
         self.assertEqual(r['status'], 'pass_checked_rules')
         self.assertEqual(len(r['files']), 1)
-        self.assertEqual(r['coverage']['supported_rules'], ['R01', 'R02', 'R61', 'V16'])
+        self.assertEqual(r['coverage']['supported_rules'], ['R01', 'R02', 'R61', 'V16a', 'V16b'])
 
     def test_cli_known_style_violation_is_nonzero(self):
         path = self.root / 'demo.sv'

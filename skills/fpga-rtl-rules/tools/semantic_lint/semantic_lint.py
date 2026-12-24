@@ -1,6 +1,6 @@
 """CLI entry point for the opt-in pyslang semantic lint engine.
 
-Covers M01-M29 (Phase 3A: M17/M21-M24/M26-M29; Phase 3B: M15/M16/M18-M20/M25).
+Covers M01-M29 (37 atomic rules after splitting M06/M17/M19/M23/M27/M29).
 """
 
 from __future__ import annotations
@@ -46,8 +46,13 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/authoring.md",
     },
-    "M06": {
-        "title": "SVA 永假序列与逻辑运算符优先级",
+    "M06a": {
+        "title": "SVA 永假序列（seq-no-match）",
+        "warning_level": "serious",
+        "pattern_hint": "references/rtl-review.md",
+    },
+    "M06b": {
+        "title": "逻辑运算符优先级歧义（logical-op-parentheses）",
         "warning_level": "serious",
         "pattern_hint": "references/rtl-review.md",
     },
@@ -101,8 +106,13 @@ RULE_META = {
         "warning_level": "info",
         "pattern_hint": "references/patterns/p01_binary_tree.md",
     },
-    "M17": {
-        "title": "32 位 int/integer 硬件索引或宽动态移位",
+    "M17a": {
+        "title": "非循环 32 位 int/integer 参与硬件下标或比较",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p01_binary_tree.md",
+    },
+    "M17b": {
+        "title": "宽向量非常量动态桶形移位（>=64 bit）",
         "warning_level": "serious",
         "pattern_hint": "references/patterns/p01_binary_tree.md",
     },
@@ -111,8 +121,18 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
     },
-    "M19": {
-        "title": "ASYNC_REG 用法错误（宽总线/组合前级/扇出分裂）",
+    "M19a": {
+        "title": "多比特总线违规标注 ASYNC_REG（非 Gray 指针）",
+        "warning_level": "serious",
+        "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
+    },
+    "M19b": {
+        "title": "组合逻辑直接驱动 ASYNC_REG 同步器首级（CDC-10）",
+        "warning_level": "serious",
+        "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
+    },
+    "M19c": {
+        "title": "源寄存器扇出至同目的域多条 ASYNC_REG 同步链（CDC-11）",
         "warning_level": "serious",
         "pattern_hint": "references/profiles/cdc_rdc_xpm.md",
     },
@@ -131,8 +151,18 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/rules/rtl-constructs.md",
     },
-    "M23": {
-        "title": "移位溢出/有符号逻辑右移或恒真恒假无符号比较",
+    "M23a": {
+        "title": "移位量超过操作数位宽（shift-count-overflow）",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p05_div_round_sat.md",
+    },
+    "M23b": {
+        "title": "有符号向量误用逻辑右移（signed-logical-shift）",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p05_div_round_sat.md",
+    },
+    "M23c": {
+        "title": "无符号表达式与常量恒真/恒假比较",
         "warning_level": "serious",
         "pattern_hint": "references/patterns/p05_div_round_sat.md",
     },
@@ -151,8 +181,13 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/patterns/p03_bram_prefetch.md",
     },
-    "M27": {
-        "title": "接口端口缺 modport 或跨实例层次引用",
+    "M27a": {
+        "title": "接口端口未声明 modport",
+        "warning_level": "serious",
+        "pattern_hint": "references/rules/rtl-constructs.md",
+    },
+    "M27b": {
+        "title": "可综合 RTL 跨实例层次引用",
         "warning_level": "serious",
         "pattern_hint": "references/rules/rtl-constructs.md",
     },
@@ -161,19 +196,40 @@ RULE_META = {
         "warning_level": "serious",
         "pattern_hint": "references/timing-and-architecture.md",
     },
-    "M29": {
-        "title": "内部子模块三态字面量驱动或 inout 双向端口",
+    "M29a": {
+        "title": "内部子模块使用 inout 双向端口",
         "warning_level": "serious",
         "pattern_hint": "references/patterns/p17_io_debounce_obs.md",
     },
+    "M29b": {
+        "title": "内部子模块用三态 z 字面量驱动赋值/返回右值",
+        "warning_level": "serious",
+        "pattern_hint": "references/patterns/p17_io_debounce_obs.md",
+    },
+}
+
+SEMANTIC_RULE_GROUPS = {
+    "M06": ("M06a", "M06b"),
+    "M17": ("M17a", "M17b"),
+    "M19": ("M19a", "M19b", "M19c"),
+    "M23": ("M23a", "M23b", "M23c"),
+    "M27": ("M27a", "M27b"),
+    "M29": ("M29a", "M29b"),
 }
 
 WAIVER_RE = re.compile(r"//\s*WAIVE\[([^\]]+)\]\s*:\s*(.*)$")
 NON_WAIVABLE = {"M05"}
 
 
+def _normalize_semantic_rule_id(raw: str) -> str:
+    token = str(raw).strip()
+    if not token:
+        return ""
+    return token[:1].upper() + token[1:].lower()
+
+
 def _parse_rules_filter(raw):
-    """Normalize a CLI / manifest rule filter into a set of rule IDs (or None)."""
+    """Normalize a CLI / manifest rule filter into a set of atomic rule IDs (or None)."""
     if raw is None:
         return None
     if isinstance(raw, str):
@@ -186,16 +242,20 @@ def _parse_rules_filter(raw):
         return None
     selected = set()
     for token in tokens:
-        value = str(token).strip().upper()
-        if not value:
+        stripped = str(token).strip()
+        if not stripped:
             continue
-        if value in ("ALL", "*"):
+        if stripped.upper() in ("ALL", "*"):
             return None
-        if not re.fullmatch(r"M\d{2}", value):
-            raise ValueError(f"非法语义规则 ID: {token!r}（示例：M01,M15）")
+        value = _normalize_semantic_rule_id(stripped)
+        if not re.fullmatch(r"M\d{2}[a-z]?", value):
+            raise ValueError(f"非法语义规则 ID: {token!r}（示例：M01,M15,M19a）")
+        if value in SEMANTIC_RULE_GROUPS:
+            selected.update(SEMANTIC_RULE_GROUPS[value])
+            continue
         if value not in RULE_META:
             raise ValueError(
-                f"非法语义规则 ID: {token!r}（未知规则 {value}，可用范围 M01-M29）"
+                f"非法语义规则 ID: {token!r}（未知规则 {value}，可用范围 M01-M29 及其原子子规则）"
             )
         selected.add(value)
     return selected or None
@@ -279,8 +339,8 @@ class WaiverIndex:
             return None
         ids = set()
         for raw in re.split(r"[,;\s]+", match.group(1)):
-            token = raw.strip().upper()
-            if re.fullmatch(r"M\d{2}[A-Z]?", token):
+            token = _normalize_semantic_rule_id(raw)
+            if re.fullmatch(r"M\d{2}[a-z]?", token):
                 ids.add(token)
         if not ids:
             return None

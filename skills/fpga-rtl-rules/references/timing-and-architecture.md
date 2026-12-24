@@ -69,7 +69,7 @@ AMD 官方 UG949（UltraFast Design Methodology）给出两类必须牢记的硬
 
 ### 3.4 关键硬防错补充口径（已纠偏要点）
 
-- **寄存器分类复位策略**：控制/状态/有效位必须显式复位；纯数据打拍流水优先不复位（降低控制集与复位扇出，且必须由 `valid` 门控并验证无 X 外泄）；需要热复位清零的寄存器禁止仅靠声明初始化 `logic x = 0;` 替代复位（`V20`）。
+- **寄存器分类复位策略**：控制/状态/有效位必须显式复位；纯数据打拍流水优先不复位（降低控制集与复位扇出，且必须由 `valid` 门控并验证无 X 外泄）；需要热复位清零的寄存器禁止仅靠声明初始化 `logic x = 0;` 替代复位（`V20a`）。
 - **定宽与符号安全（IEEE 1800）**：避免裸十进制常量（如 `+ 1`）混入窄无符号运算；注意 `W'(1)` 中字面量 `1` 为 `int`（`bit signed`），与 `logic [W-1:0]` 混算会触发有符号/无符号类型告警，无符号定宽递增优先写 `W'(1'b1)` 或 `{{(W-1){1'b0}}, 1'b1}`；对 `signed` 信号做位切片或拼接会退化为无符号，保持符号语义须显式包裹 `$signed(...)`。
 - **异步 FIFO `prog_full` 阈值完整公式**：须同时扣除上游流水拍数、反压打拍、**跨时钟域读指针同步延迟（`PTR_SYNC`，通常 2–3 拍）**与 FIFO 输出寄存延迟：`PROG_FULL_TH <= DEPTH - UPSTREAM_PIPE - READY_PIPE - PTR_SYNC - FIFO_OUT_REG - 1`。
 - **多比特 CDC 与 XDC 约束优先级**：`set_clock_groups -asynchronous` 优先级最高，会静默覆盖同钟对上的 `set_max_delay -datapath_only`（触发 `TIMING-24`）。含多比特偏斜约束（格雷码/异步握手）的时钟对须使用路径级 `set_false_path` + `set_max_delay -datapath_only <min(T_src, T_dst)>`（XPM CDC 已自带 scoped XDC 时无需重复加约束）。

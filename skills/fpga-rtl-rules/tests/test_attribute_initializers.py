@@ -6,7 +6,7 @@ import unittest
 CHECK_DIR = Path(__file__).resolve().parents[1] / "tools/format_tidy/fpga_rtl_format_check"
 sys.path.insert(0, str(CHECK_DIR))
 from fpga_rtl_format_common import Source
-from fpga_rtl_format_check_construct_v20 import check
+from fpga_rtl_format_check_construct_v20a import check
 
 
 class AttributeInitializersTest(unittest.TestCase):

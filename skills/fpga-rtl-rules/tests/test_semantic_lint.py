@@ -202,7 +202,7 @@ endmodule
     assign y = a && b || c;
 endmodule
 """,
-            "M06",
+            "M06b",
         )
         mod = self.make_module(
             "m06_seq",
@@ -220,13 +220,13 @@ endmodule
         )
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        self.assertTrue(self.find_rule(report, "M06"), report["findings"])
+        self.assertTrue(self.find_rule(report, "M06a"), report["findings"])
         self.assert_rule_negative(
             """module top(input logic a, input logic b, input logic c, output logic y);
     assign y = (a && b) || c;
 endmodule
 """,
-            "M06",
+            "M06b",
         )
 
     def test_v23_unique_case_default_does_not_trigger_rule(self):
@@ -1921,7 +1921,7 @@ class SemanticRuleM17M28Tests(SemanticLintTestBase):
     end
 endmodule
 """,
-            "M17",
+            "M17a",
         )
         self.assert_rule_positive(
             """module top(input logic i_clk, input logic i_a, output logic o_q);
@@ -1932,14 +1932,14 @@ endmodule
     end
 endmodule
 """,
-            "M17",
+            "M17a",
         )
         self.assert_rule_positive(
             """module top(input logic [63:0] i_a, input logic [5:0] i_sh, output logic [63:0] o_q);
     assign o_q = i_a << i_sh;
 endmodule
 """,
-            "M17",
+            "M17b",
         )
         self.assert_rule_negative(
             """module top(input logic [7:0] i_a, output logic [7:0] o_q);
@@ -1952,7 +1952,7 @@ endmodule
     end
 endmodule
 """,
-            "M17",
+            "M17a",
         )
 
     def test_m21_async_reset_combinational_driver(self):
@@ -2007,7 +2007,7 @@ endmodule
     assign o_y = i_a >> 1;
 endmodule
 """,
-            "M23",
+            "M23b",
         )
         self.assert_rule_positive(
             """module top(input logic [7:0] i_a, output logic [7:0] o_y);
@@ -2015,14 +2015,14 @@ endmodule
     assign o_y = i_a ^ C;
 endmodule
 """,
-            "M23",
+            "M23a",
         )
         self.assert_rule_positive(
             """module top(input logic [7:0] i_a, output logic o_y);
     assign o_y = (i_a < 8'd0) | (i_a >= 16'd256);
 endmodule
 """,
-            "M23",
+            "M23c",
         )
         self.assert_rule_negative(
             """module top #(parameter int P = 4) (input logic [7:0] i_a, output logic o_y, output logic o_z);
@@ -2030,7 +2030,7 @@ endmodule
     assign o_z = (i_a == 8'd0);
 endmodule
 """,
-            "M23",
+            "M23c",
         )
 
     def test_m24_self_determined_carry_loss_only(self):
@@ -2080,7 +2080,7 @@ module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_y, bus
     assign o_y = i_a;
 endmodule
 """,
-            "M27",
+            "M27a",
         )
         self.assert_rule_positive(
             """module sub(input logic clk, input logic a, output logic internal_sig);
@@ -2091,7 +2091,7 @@ module top(input logic i_clk, input logic i_a, output logic o_y);
     assign o_y = u_sub.internal_sig;
 endmodule
 """,
-            "M27",
+            "M27b",
         )
         self.assert_rule_negative(
             """package my_pkg;
@@ -2108,7 +2108,7 @@ module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_y, bus
     assign o_y = s_bus.data ^ {4'd0, st.a} ^ my_pkg::MAGIC[7:0];
 endmodule
 """,
-            "M27",
+            "M27a",
         )
 
     def test_m28_sweep_params_and_quick_skip(self):
@@ -2146,7 +2146,7 @@ endmodule
         cases = [
             (
                 "w_m17",
-                "M17",
+                "M17a",
                 """module top(input logic [7:0] i_a, output logic [7:0] o_q);
     logic [7:0] mem [0:7];
     int idx;
@@ -2185,7 +2185,7 @@ endmodule
             ),
             (
                 "w_m23",
-                "M23",
+                "M23b",
                 """module top(input logic signed [7:0] i_a, output logic signed [7:0] o_y);
     assign o_y = i_a >> 1;
 endmodule
@@ -2213,7 +2213,7 @@ endmodule
             ),
             (
                 "w_m27",
-                "M27",
+                "M27b",
                 """module sub(input logic clk, input logic a, output logic internal_sig);
     assign internal_sig = a;
 endmodule
@@ -2317,26 +2317,26 @@ endmodule
         mod = self.make_module("m29_tri", self.INTERNAL_TRI)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertTrue(hits, report["findings"])
         self.assertTrue(all(h["warning_level"] == "serious" for h in hits), hits)
         self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
 
         rc_q, report_q = run_semantic(self.base, mod, "--quick")
         self.assertEqual(rc_q, 1, report_q)
-        self.assertTrue(self.find_rule(report_q, "M29"), report_q["findings"])
+        self.assertTrue(self.find_rule(report_q, "M29b"), report_q["findings"])
 
         mod2 = self.make_module("m29_tri_unbased", self.INTERNAL_TRI_UNBASED)
         rc2, report2 = run_semantic(self.base, mod2)
         self.assertEqual(rc2, 1, report2)
-        hits2 = self.find_rule(report2, "M29")
+        hits2 = self.find_rule(report2, "M29b")
         self.assertTrue(hits2, report2["findings"])
 
     def test_m29_internal_inout_port_positive(self):
         mod = self.make_module("m29_inout", self.INTERNAL_INOUT)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29a")
         self.assertTrue(hits, report["findings"])
         self.assertTrue(any("inout" in h["reason"] for h in hits), hits)
 
@@ -2345,18 +2345,18 @@ endmodule
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 0, report)
         self.assertEqual(report["status"], "pass", report)
-        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+        self.assertFalse(self.find_rule(report, "M29a") or self.find_rule(report, "M29b"), report["findings"])
 
         mod2 = self.make_module("m29_xlit", self.X_LITERAL)
         rc2, report2 = run_semantic(self.base, mod2)
         self.assertEqual(rc2, 0, report2)
-        self.assertFalse(self.find_rule(report2, "M29"), report2["findings"])
+        self.assertFalse(self.find_rule(report2, "M29a") or self.find_rule(report2, "M29b"), report2["findings"])
 
     def test_m29_top_and_rtl_arch_exemptions(self):
         mod = self.make_module("m29_top", self.TOP_ALLOWED)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 0, report)
-        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+        self.assertFalse(self.find_rule(report, "M29a") or self.find_rule(report, "M29b"), report["findings"])
 
         clean_top = "module top(input logic i_a, output logic o_y);\n    assign o_y = i_a;\nendmodule\n"
         arch_mod = self.make_module("m29_arch", clean_top, top="unused_top")
@@ -2366,31 +2366,31 @@ endmodule
         arch_file.write_text(self.ARCH_SUB, encoding="utf-8")
         rc2, report2 = run_semantic(self.base, arch_mod, arch_file)
         self.assertEqual(rc2, 0, report2)
-        self.assertFalse(self.find_rule(report2, "M29"), report2["findings"])
+        self.assertFalse(self.find_rule(report2, "M29a") or self.find_rule(report2, "M29b"), report2["findings"])
 
-        # Same non-arch file must be flagged, proving the exemption is path-scoped.
+        # Same non-arch file must be flagged for BOTH M29a (inout) and M29b (tristate z); also verify --rules M29 group expansion.
         plain_file = arch_mod / "rtl" / "arch_plain.sv"
         plain_file.write_text(self.ARCH_SUB, encoding="utf-8")
         arch_file.unlink()
-        rc3, report3 = run_semantic(self.base, plain_file)
+        rc3, report3 = run_semantic(self.base, plain_file, "--rules", "M29")
         self.assertEqual(rc3, 1, report3)
-        hits3 = self.find_rule(report3, "M29")
-        self.assertGreaterEqual(len(hits3), 2, hits3)
+        self.assertTrue(self.find_rule(report3, "M29a"), report3["findings"])
+        self.assertTrue(self.find_rule(report3, "M29b"), report3["findings"])
 
     def test_m29_waiver_support(self):
         mod = self.make_module("m29_waive", self.INTERNAL_TRI)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertTrue(hits, report["findings"])
         line = hits[0]["start"]["line"]
         sv_path = mod / "rtl" / "m29_waive.sv"
         lines = sv_path.read_text(encoding="utf-8").splitlines()
-        lines[line - 1] = lines[line - 1] + " // WAIVE[M29]: 测试豁免理由"
+        lines[line - 1] = lines[line - 1] + " // WAIVE[M29b]: 测试豁免理由"
         sv_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         rc2, report2 = run_semantic(self.base, mod)
         self.assertEqual(rc2, 0, report2)
-        hits2 = self.find_rule(report2, "M29")
+        hits2 = self.find_rule(report2, "M29b")
         self.assertTrue(hits2, report2["findings"])
         self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
 
@@ -2407,7 +2407,7 @@ endmodule
         mod = self.make_module("m29_init", code)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertGreaterEqual(len(hits), 2, hits)
         self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
 
@@ -2425,7 +2425,7 @@ endmodule
         mod = self.make_module("m29_ret", code)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertTrue(hits, report["findings"])
         self.assertTrue(any("三态" in h["reason"] for h in hits), hits)
 
@@ -2441,7 +2441,7 @@ endmodule
         mod = self.make_module("m29_eq", code)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 0, report)
-        self.assertFalse(self.find_rule(report, "M29"), report["findings"])
+        self.assertFalse(self.find_rule(report, "M29a") or self.find_rule(report, "M29b"), report["findings"])
 
     def test_m29_no_manifest_multiple_top_instances_not_exempt(self):
         code = """module top(input logic i_a, output logic o_y);
@@ -2455,7 +2455,7 @@ endmodule
         standalone.write_text(code, encoding="utf-8")
         rc, report = run_semantic(self.base, standalone)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertTrue(any("dead_sub" in h["reason"] for h in hits), hits)
 
     def test_m29_ancestor_rtl_arch_path_not_exempt(self):
@@ -2463,7 +2463,7 @@ endmodule
         mod = self.make_module("m29_nested", self.INTERNAL_TRI, directory=nested)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertTrue(hits, report["findings"])
 
     def test_m29_same_line_multiple_findings_keep_column(self):
@@ -2477,7 +2477,7 @@ endmodule
         mod = self.make_module("m29_col", code)
         rc, report = run_semantic(self.base, mod)
         self.assertEqual(rc, 1, report)
-        hits = self.find_rule(report, "M29")
+        hits = self.find_rule(report, "M29b")
         self.assertGreaterEqual(len(hits), 2, hits)
         self.assertEqual(len({h["start"]["col"] for h in hits}), len(hits), hits)
 
@@ -2651,10 +2651,15 @@ endmodule
         self.assertTrue(all(h["status"] == "waived" for h in hits2), hits2)
         return report2
 
-    def test_rule_meta_covers_all_29_rules(self):
+    def test_rule_meta_covers_all_37_atomic_rules(self):
         import semantic_lint as engine
 
-        expected = {f"M{i:02d}" for i in range(1, 30)}
+        expected = (
+            {f"M{i:02d}" for i in range(1, 30)}
+            - set(engine.SEMANTIC_RULE_GROUPS)
+            | {sub for subs in engine.SEMANTIC_RULE_GROUPS.values() for sub in subs}
+        )
+        self.assertEqual(len(expected), 37)
         self.assertEqual(set(engine.RULE_META), expected)
         for rule_id, meta in engine.RULE_META.items():
             with self.subTest(rule=rule_id):
@@ -2707,21 +2712,22 @@ endmodule
 
     def test_m19_wide_async_reg_comb_feed_and_fanout_split(self):
         extra = {"clocks": self.DUAL_CLOCKS}
-        for name, code in (
-            ("p3b_m19_wide", self.M19_WIDE),
-            ("p3b_m19_comb", self.M19_COMB),
-            ("p3b_m19_fanout", self.M19_FANOUT),
+        for name, code, expected_rule in (
+            ("p3b_m19_wide", self.M19_WIDE, "M19a"),
+            ("p3b_m19_comb", self.M19_COMB, "M19b"),
+            ("p3b_m19_fanout", self.M19_FANOUT, "M19c"),
         ):
             with self.subTest(case=name):
                 mod = self.make_module(name, code, manifest_extra=extra)
                 rc, report = run_semantic(self.base, mod)
                 self.assertEqual(rc, 1, report)
-                hits = self.find_rule(report, "M19")
+                hits = self.find_rule(report, expected_rule)
                 self.assertTrue(hits, report["findings"])
                 self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
-        self.assert_rule_negative(self.M18_SYNC_CHAIN, "M19", manifest_extra=extra)
+        for sub_rule in ("M19a", "M19b", "M19c"):
+            self.assert_rule_negative(self.M18_SYNC_CHAIN, sub_rule, manifest_extra=extra)
         comb_mod = self.base / "p3b_m19_comb"
-        self._waive_hit(comb_mod, "p3b_m19_comb", "M19")
+        self._waive_hit(comb_mod, "p3b_m19_comb", "M19b")
 
     def test_m20_rdc_data_review_vs_fsm_enum_serious(self):
         data_mod = self.make_module("p3b_m20_data", self.M20_DATA_SAME_CLK)
@@ -2773,7 +2779,7 @@ endmodule
             ("p3b_q_m15", self.M15_SERIAL_ARGMAX, None, "M15", 1),
             ("p3b_q_m16", self.M16_DEEP_OUTPUT, None, "M16", 0),
             ("p3b_q_m18", self.M18_BARE_CDC, {"clocks": self.DUAL_CLOCKS}, "M18", 1),
-            ("p3b_q_m19", self.M19_FANOUT, {"clocks": self.DUAL_CLOCKS}, "M19", 1),
+            ("p3b_q_m19", self.M19_FANOUT, {"clocks": self.DUAL_CLOCKS}, "M19c", 1),
             ("p3b_q_m20", self.M20_ENUM_SAME_CLK, None, "M20", 1),
             ("p3b_q_m25", self.M25_READY, None, "M25", 0),
         ]
@@ -2957,9 +2963,14 @@ endmodule
                 rc, report = run_semantic(self.base, mod)
                 self.assertEqual(rc, 0, report)
                 self.assertFalse(self.find_rule(report, "M18"), report["findings"])
-                self.assertFalse(self.find_rule(report, "M19"), report["findings"])
+                self.assertFalse(
+                    self.find_rule(report, "M19a")
+                    or self.find_rule(report, "M19b")
+                    or self.find_rule(report, "M19c"),
+                    report["findings"],
+                )
 
-        # Real multi-bit bus ASYNC_REG must still be flagged.
+        # Real multi-bit bus ASYNC_REG must still be flagged as M19a.
         wide_bus = """module top(input logic i_clk_a, input logic i_clk_b,
           input logic [3:0] i_a, output logic [3:0] o_b);
     logic [3:0] qa;
@@ -2972,9 +2983,9 @@ endmodule
         mod_bus = self.make_module("r2_wide_bus_async", wide_bus, manifest_extra=extra)
         rc_b, report_b = run_semantic(self.base, mod_bus)
         self.assertEqual(rc_b, 1, report_b)
-        self.assertTrue(self.find_rule(report_b, "M19"), report_b["findings"])
+        self.assertTrue(self.find_rule(report_b, "M19a"), report_b["findings"])
 
-        # Combinational logic on the 1-bit shift-in source must still trigger CDC-10.
+        # Combinational logic on the 1-bit shift-in source must still trigger CDC-10 (M19b); --rules M19 expands group.
         comb_src = """module top(input logic i_clk_a, input logic i_clk_b,
           input logic i_a, input logic i_b, output logic o_b);
     logic src_tgl;
@@ -2987,7 +2998,7 @@ endmodule
         mod_comb = self.make_module("r2_shift_comb_src", comb_src, manifest_extra=extra)
         rc_c, report_c = run_semantic(self.base, mod_comb, "--rules", "M19")
         self.assertEqual(rc_c, 1, report_c)
-        self.assertTrue(self.find_rule(report_c, "M19"), report_c["findings"])
+        self.assertTrue(self.find_rule(report_c, "M19b"), report_c["findings"])
 
     def test_clock_groups_dict_of_string_group_ids(self):
         code = """module top(input logic i_clk_a, input logic i_clk_b, input logic i_a, output logic o_b);

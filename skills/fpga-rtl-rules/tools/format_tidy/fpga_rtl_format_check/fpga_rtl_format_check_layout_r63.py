@@ -62,7 +62,7 @@ def targets(source):
 
 
 def check(source):
-    """制表符由 V16 处理，R63 报告可确认的网格与续行深度。"""
+    """制表符由 V16a 处理，R63 报告可确认的网格与续行深度。"""
     for index, lead, target in targets(source):
         yield source.line(index, f"前导空格为 {lead} 个，续行网格或层级要求 {target} 个。")
 

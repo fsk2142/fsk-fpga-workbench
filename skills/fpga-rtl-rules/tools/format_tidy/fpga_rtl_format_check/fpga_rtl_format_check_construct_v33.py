@@ -21,9 +21,11 @@ CONST_DIVISOR_RE = re.compile(
     r"\d+(?:'[bBoOdDhH][0-9a-fA-F_]+)?"
     r"|[A-Z][A-Z0-9_]*"
     r"|\(\s*(?:\d+(?:'[bBoOdDhH][0-9a-fA-F_]+)?|[A-Z][A-Z0-9_]*)(?:\s*[+\-*<>|&^]+\s*(?:\d+(?:'[bBoOdDhH][0-9a-fA-F_]+)?|[A-Z][A-Z0-9_]*))*\s*\)"
-    r")(?![A-Za-z0-9_\[\.])"
+    r")(?![A-Za-z0-9_\[\.'])"
 )
 SIGNAL_DIVISOR_RE = re.compile(r"^[ \t]*(?:\(\s*)?([a-z][A-Za-z0-9_]*)")
+WRAP_CAST_DIVISOR_RE = re.compile(r"^(?:\$(?:unsigned|signed)|[A-Za-z0-9_]+\s*')\s*\(")
+BASED_LIT_RE = re.compile(r"\d*'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+")
 _SKIP_SYS_CALLS = frozenset({
     "$display", "$displayb", "$displayo", "$displayh",
     "$write", "$writeb", "$writeo", "$writeh",
@@ -132,6 +134,32 @@ def _is_const_expr_with_params(rhs, param_names):
     return bool(m and m.group(1) in param_names)
 
 
+def _extract_signal_divisor(rhs, param_names):
+    """提取除数中的非常量信号名，覆盖裸信号、括号包裹与 $unsigned/$signed/位宽强转包裹。"""
+    stripped = rhs.lstrip(" \t")
+    while stripped.startswith("("):
+        close_idx = _balanced_paren_end(stripped, 0)
+        if close_idx == -1:
+            break
+        stripped = stripped[1:close_idx].lstrip(" \t")
+    wrap_m = WRAP_CAST_DIVISOR_RE.match(stripped)
+    if wrap_m:
+        open_idx = wrap_m.end() - 1
+        close_idx = _balanced_paren_end(stripped, open_idx)
+        inner = stripped[open_idx + 1:close_idx] if close_idx != -1 else stripped[open_idx + 1:]
+        cleaned = BASED_LIT_RE.sub(" ", inner)
+        for ident in IDENT_RE.findall(cleaned):
+            if ident in param_names or ident.isupper():
+                continue
+            if ident[0].islower() or ident[0] == "_":
+                return ident
+        return None
+    sig_m = SIGNAL_DIVISOR_RE.match(rhs)
+    if sig_m:
+        return sig_m.group(1)
+    return None
+
+
 def check(source):
     """拦截可综合语句中除数为运行期非常量信号的 / 与 % 运算（放行常量/参数除数如 / 2、% 10、/ 50）。"""
     sim_spans = sim_only_spans(source)
@@ -148,11 +176,10 @@ def check(source):
         rhs = code[match.end(1):min(len(code), match.end(1) + 80)]
         if CONST_DIVISOR_RE.match(rhs) or _is_const_expr_with_params(rhs, param_names):
             continue
-        sig_m = SIGNAL_DIVISOR_RE.match(rhs)
-        if not sig_m:
+        div_name = _extract_signal_divisor(rhs, param_names)
+        if not div_name:
             continue
         op = match.group(1)
-        div_name = sig_m.group(1)
         yield Finding(
             match.start(1),
             match.end(1),

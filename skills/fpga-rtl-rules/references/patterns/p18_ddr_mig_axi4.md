@@ -6,9 +6,9 @@
 
 | 机制 | 确定性硬件语义 | 典型错法与事故机理 |
 | --- | --- | --- |
-| **校准完成门控** | MIG `init_calib_complete` 同 `ui_clk` 域可直接寄存门控；跨时钟域必须先经 2 级 `(* ASYNC_REG = "TRUE" *)` 同步（V27/M19） | 校准未完成即发 `awvalid/arvalid`，导致总线挂死、读写全错甚至 MIG 状态机异常 |
+| **校准完成门控** | MIG `init_calib_complete` 同 `ui_clk` 域可直接寄存门控；跨时钟域必须先经 2 级 `(* ASYNC_REG = "TRUE" *)` 同步（V27/M19b） | 校准未完成即发 `awvalid/arvalid`，导致总线挂死、读写全错甚至 MIG 状态机异常 |
 | **上游反压封锁** | 校准完成前同步封锁全部 `awvalid`/`arvalid` 与上游 `s_ready`，禁止提前握手吞包 | 只封锁主通道不封锁 `s_ready`，上游提前丢包或残留有效拍 |
-| **非对齐起始地址** | `awaddr[2:0]` 作为 64-bit 总线 3-bit 字节车道偏移，用 3 级常量移位桶形网络替代宽动态移位（M17） | 直接 `wdata << {addr[2:0], 3'b000}` 触发 64-bit 动态移位告警并浪费 LUT |
+| **非对齐起始地址** | `awaddr[2:0]` 作为 64-bit 总线 3-bit 字节车道偏移，用 3 级常量移位桶形网络替代宽动态移位（M17b） | 直接 `wdata << {addr[2:0], 3'b000}` 触发 64-bit 动态移位告警并浪费 LUT |
 | **窄突发 WSTRB** | 上游已完成跨 64-bit 边界拆分；仅首拍按车道偏移移位并乘 active-high 前导/收尾允许掩码，后续对齐拍不重复移位 | WSTRB 未随首拍移位、后续拍重复移位或掩码极性混用，越界写坏相邻 DDR 单元 |
 | **多 Outstanding 门控** | 2-bit 精确加减统计同拍双发/双回；`OS_MAX <= (1 << CNT_W) - 2` 并预留双发裕量，响应回收递减；同 ID 严格保序 | 用 `||` 合并事件导致同拍双发计数漂移或满额仍发射，AXI 从机响应队列溢出 |
 | **跨 ID 读回重排** | 按 `rid` 索引 `2^RID_W` 个槽位缓存读数据与有效位，`rready` 仅由目标槽位空闲决定；消费端按 `consume_rid` 读出并清位 | 假定跨 ID 乱序按发序返回，或用非队头 rid 阻塞 MIG R 通道导致重排死锁 |
@@ -26,7 +26,7 @@
 (* ASYNC_REG = "TRUE" *) logic calib_meta;
 (* ASYNC_REG = "TRUE" *) logic calib_sync;
 logic calib_gate_q;
-// 校准完成信号若来自非 ui_clk 域先 2 级同步并禁止被综合复制与组合前级（V27/M19）
+// 校准完成信号若来自非 ui_clk 域先 2 级同步并禁止被综合复制与组合前级（V27/M19b/M19c）
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin calib_meta <= 1'b0; end
     else            begin calib_meta <= i_calib_complete; end
@@ -65,7 +65,7 @@ always_ff @( posedge i_clk ) begin
     else if ( i_req_load ) begin is_first_beat_q <= 1'b1; end
     else if ( i_w_fire && is_first_beat_q ) begin is_first_beat_q <= 1'b0; end
 end
-// 3 级常量移位桶形网络：首拍按 lane_off_q 移位，后续对齐拍不重复移位（规避 M17）
+// 3 级常量移位桶形网络：首拍按 lane_off_q 移位，后续对齐拍不重复移位（规避 M17b）
 assign wdata_s0      = ( is_first_beat_q && lane_off_q[2] ) ? (i_wdata_aligned << 32) : i_wdata_aligned;
 assign wdata_s1      = ( is_first_beat_q && lane_off_q[1] ) ? (wdata_s0 << 16)        : wdata_s0;
 assign wdata_shifted = ( is_first_beat_q && lane_off_q[0] ) ? (wdata_s1 << 8)         : wdata_s1;
@@ -126,27 +126,27 @@ assign o_rsp_valid = i_rst_n && slot_valid_q[i_consume_rid] && calib_gate_q;
 assign o_rsp_data  = rdata_slot_q[i_consume_rid];
 ```
 
-- 宽总线数据移位采用 3 级常量移位桶形网络（`<< 32`/`<< 16`/`<< 8`），实测 0 `M17`；若位宽升到 128-bit 请同步扩展为 4 级并保持移位量为常量。
+- 宽总线数据移位采用 3 级常量移位桶形网络（`<< 32`/`<< 16`/`<< 8`），实测 0 `M17b`；若位宽升到 128-bit 请同步扩展为 4 级并保持移位量为常量。
 - 重排缓存深度必须为 `2^RID_W`；每个 `rid` 独立槽位，消费端按 `consume_rid` 读取并在握手时清位，避免非队头 `rid` 阻塞 MIG R 通道。
 
 ## 3. 禁区与反例
 
 ```systemverilog
-// 反例：校准未完成即发请求，且 64-bit 数据用动态移位直接触发 M17 与 WSTRB 错位
+// 反例：校准未完成即发请求，且 64-bit 数据用动态移位直接触发 M17b 与 WSTRB 错位
 assign m_axi_awvalid = i_awvalid_src;
 assign wdata_shifted = i_wdata_aligned << {i_awaddr[2:0], 3'b000};
 assign m_axi_wstrb   = i_wstrb_aligned;
 ```
 
 - `V9`：校准同步链、门控、车道偏移、Outstanding 计数与重排有效位必须各自单驱动 `always_ff`。
-- `V27`/`M19`：跨域 `init_calib_complete` 必须先经 2 级 `ASYNC_REG` 同步且禁止组合前级与综合复制。
-- `M17`/`M23`：禁止 32 位 `int` 参与硬件下标与比较；64-bit 动态移位改用常量桶形网络。
+- `V27`/`M19b`/`M19c`：跨域 `init_calib_complete` 必须先经 2 级 `ASYNC_REG` 同步且禁止组合前级与综合复制。
+- `M17a`/`M17b`/`M23a`：禁止 32 位 `int` 参与硬件下标与比较；64-bit 动态移位改用常量桶形网络。
 - `V34`：常量用带基数定宽形式，`$clog2` 与位宽参数须保留边界守卫（V28/M28）。
-- `M29`：DDR 三态/双向引脚只能在顶层或 `rtl/arch/` 通过 `IOBUF` 隔离，内部模块禁止 `inout` 与 `1'bz`。
+- `M29a`/`M29b`：DDR 三态/双向引脚只能在顶层或 `rtl/arch/` 通过 `IOBUF` 隔离，内部模块禁止 `inout` 与 `1'bz`。
 
 ## 4. 落地与验收
 
 1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入片段并按 `V9` 拆分全部寄存器。
-2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁；语义检查确认 0 `serious` 且无 `M17`/`M19`/`M29`。
+2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁；语义检查确认 0 `serious` 且无 `M17b`/`M19b`/`M29a`/`M29b`。
 3. 仿真覆盖校准未完成封锁、跨域同步、非对齐起始地址、窄突发末拍收尾、在途满额反压与跨 ID 乱序回包。
 4. OOC 与板级实现后执行 `fsk_wb.py doc update-impl <board_prj>`，核对 DDR 时序与校准完成门控路径。

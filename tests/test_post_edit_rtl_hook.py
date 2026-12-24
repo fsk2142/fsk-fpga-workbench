@@ -185,7 +185,7 @@ class PostEditHookTest(unittest.TestCase):
         self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
         feedback2, _ = self.run_hook(self.invocation(), invocation=True)
         problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]
-        self.assertTrue(any(item["rule"] == "V26" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
+        self.assertTrue(any(item["rule"] == "V26a" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
 
     def test_report_falls_back_to_stderr_without_scoped_artifact_directory(self):
         path = self.write("mod/rtl/bad.sv")
@@ -218,7 +218,7 @@ class PostEditHookTest(unittest.TestCase):
         self.assertEqual(self.run_hook(self.event(todo_rtl)), ({}, ""))
         feedback2, _ = self.run_hook(self.invocation(), invocation=True)
         problems2 = json.loads(feedback2["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1])["diagnostics"]
-        self.assertTrue(any(item["rule"] == "V26" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
+        self.assertTrue(any(item["rule"] == "V26a" and item["path"] == "mod/rtl/todo_check.sv" for item in problems2), problems2)
 
     def link_directory(self, linked, target):
         if os.name == "nt":

@@ -31,12 +31,39 @@ COMMENT_TAG_RE = re.compile(r"^//[ \t]*([A-Z]{2,10}): (\S.*)$")
 CORE_RULES = tuple(
     "R01 R02 R03 R04 R05 R06 R07 R08 R19 R22 R23 R24 R25 R26 R27 R28 R29 R30 R32 R33 R34 "
     "R41 R43 R44 R46 R48 R49 R51 R52 R53 R59 R60 R61 R62 R63 "
-    "V1 V2 V3 V5 V6 V7 V10 V10b V13 V15 V16 V18 V25 N1 N2 N3 N4 N5 N6".split()
+    "V1 V2 V3 V5 V6 V7 V10 V10b V13 V15 V16a V16b V18 V25 N1 N2 N3 N4 N5 N6".split()
 )
 HABITS_RULES = tuple(
-    "P1 V9 V12 V14 V17 V20 V21 V22 V23 V24 V26 V27 V28 V29 V30 V31 V32 V33 V34 R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
+    "P1 V9 V12 V14 V17 V20a V20b V21 V22 V23 V24 V26a V26b V27 V28 V29a V29b "
+    "V30a V30b V30c V30d V31 V32a V32b V33 V34 R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
 )
+RULE_GROUPS = {
+    "V16": ("V16a", "V16b"),
+    "V20": ("V20a", "V20b"),
+    "V26": ("V26a", "V26b"),
+    "V29": ("V29a", "V29b"),
+    "V30": ("V30a", "V30b", "V30c", "V30d"),
+    "V32": ("V32a", "V32b"),
+}
 WAIVABLE_RULES = frozenset(HABITS_RULES)
+
+
+def normalize_rule_id(raw):
+    token = str(raw).strip()
+    return token[:1].upper() + token[1:].lower() if token else ""
+
+
+def expand_rule_ids(raw_ids):
+    """展开 CLI 父组别名为原子子规则 ID（如 V30 -> V30a/b/c/d），去重保序。"""
+    result = []
+    for item in raw_ids:
+        rid = normalize_rule_id(item)
+        if not rid:
+            continue
+        for target in RULE_GROUPS.get(rid, (rid,)):
+            if target not in result:
+                result.append(target)
+    return result
 EXCLUDED = {".git", ".xil", ".tmp", "build", "ip", "sim", "verif", "selftest", "tools", "sch",
             "logs", "reports", "archive", "_bak", "_baseline", "_scratch", "work", ".format-tidy",
             "vendor", "third_party", "third-party", "generated",
@@ -523,9 +550,9 @@ def run(argv=None, single=None):
     rules = load_rules()
     profile = "selected" if single or args.rule else args.profile or "full"
     if single:
-        ids = [single]
+        ids = expand_rule_ids([single])
     elif args.rule:
-        ids = list(dict.fromkeys(x[:1].upper() + x[1:].lower() for x in args.rule))
+        ids = expand_rule_ids(args.rule)
     else:
         ids = list(CORE_RULES if profile == "core" else HABITS_RULES if profile == "habits" else rules)
     active_ids = frozenset(ids)

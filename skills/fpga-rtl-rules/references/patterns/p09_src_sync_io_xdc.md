@@ -102,10 +102,10 @@ set_input_delay -clock rgmii_rx_virt -max 0.5 [get_ports {i_rgmii_rxd[*]}]
 set_output_delay -clock rgmii_tx_clk_out -max 1.0 [get_ports {o_rgmii_txd[*]}]
 ```
 
-- `V32`：禁止用组合逻辑门控时钟，时钟使能只走触发器 CE。
+- `V32a`：禁止用组合逻辑门控时钟，时钟使能只走触发器 CE。
 - `V9`：接收寄存器、发送寄存器与复位同步器各自单驱动 `always_ff`。
 - `R16`：边沿过程用 `<=`，组合赋值用 `=`，禁止混用。
-- `V30`：可综合 RTL 禁止使用 `initial` 与仿真延时语句。
+- `V30a`/`V30d`：可综合 RTL 禁止使用 `initial` 与仿真延时语句。
 
 ## 4. 落地与验收
 

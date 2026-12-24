@@ -139,7 +139,7 @@ class TemplateRulesTests(unittest.TestCase):
         waived_sv = (
             base.replace(
                 '                logic   [DATA_W-1:0]                                data_d;',
-                '// WAIVE[V20]: 上电复位扇出初值\n'
+                '// WAIVE[V20a]: 上电复位扇出初值\n'
                 '                logic                                               rst_a_r = 1\'b1;\n'
                 '                logic                                               rst_b_r = 1\'b1;\n\n'
                 '                logic   [DATA_W-1:0]                                data_d;',
@@ -187,12 +187,12 @@ class TemplateRulesTests(unittest.TestCase):
                 [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p1)],
                 capture_output=True, text=True, encoding='utf-8',
             )
-            # V9 warning is waived; V20 review is NOT swallowed into pass
+            # V9 warning is waived; V20a review is NOT swallowed into pass
             self.assertEqual(res1.returncode, 2, res1.stdout + res1.stderr)
             rep1 = {r['rule_id']: r for r in json.loads(res1.stdout)['files'][0]['rules']}
             self.assertEqual(rep1['V9'].get('waived'), 1)
-            self.assertIsNone(rep1['V20'].get('waived'))
-            self.assertEqual(rep1['V20']['status'], 'review')
+            self.assertIsNone(rep1['V20a'].get('waived'))
+            self.assertEqual(rep1['V20a']['status'], 'review')
 
             # Empty reason should NOT waive V9
             p1.write_text(waived_sv.replace('复位扇出寄存器同拍更新', ''), encoding='utf-8', newline='\n')
@@ -221,8 +221,8 @@ class TemplateRulesTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_check'))
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
-        self.assertEqual(len(CORE_RULES), 54)
-        self.assertEqual(len(HABITS_RULES), 30)
+        self.assertEqual(len(CORE_RULES), 55)
+        self.assertEqual(len(HABITS_RULES), 37)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
@@ -350,7 +350,7 @@ class TemplateRulesTests(unittest.TestCase):
                 capture_output=True, text=True, encoding='utf-8',
             ).stdout)['files'][0]['rules']}
             self.assertTrue(r_lw['V14']['findings'])
-            self.assertTrue(r_lw['V26']['findings'])
+            self.assertTrue(r_lw['V26b']['findings'])
 
     def test_comment_tag_spec_v6_v10_r33_v17_v26_and_waive(self):
         import json
@@ -445,10 +445,11 @@ class TemplateRulesTests(unittest.TestCase):
                 [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p_bh)],
                 capture_output=True, text=True, encoding='utf-8',
             ).stdout)['files'][0]['rules']}
-            self.assertEqual(len(r_bh['V26']), 11, r_bh['V26'])
+            self.assertEqual(len(r_bh['V26a']), 5, r_bh['V26a'])
+            self.assertEqual(len(r_bh['V26b']), 6, r_bh['V26b'])
             self.assertTrue(r_bh['V17'])
 
-            # 4) WO-08: CRLF file with bare TODO / indented FIXME inside /* ... */ block comment
+            # 4) WO-08: CRLF file with bare TODO / indented FIXME inside /* ... */ block comment (also verifies --rule V26 group alias)
             crlf_sv = base.replace(
                 '// DATA: 输入使能、数据与输出端口',
                 '/*\nTODO\n*/\n/*\n   FIXME\n*/\n// DATA: 输入使能、数据与输出端口',
@@ -459,9 +460,10 @@ class TemplateRulesTests(unittest.TestCase):
                 [sys.executable, '-B', str(cli), 'check', '--rule', 'V26', '--json', '--root', tmp, str(p_crlf)],
                 capture_output=True, text=True, encoding='utf-8',
             ).stdout)['files'][0]['rules']}
-            self.assertEqual(len(r_crlf['V26']), 2, r_crlf['V26'])
+            self.assertEqual(len(r_crlf['V26a']), 2, r_crlf['V26a'])
+            self.assertEqual(r_crlf['V26b'], [])
 
-            # 5) V26 catches malformed // WAIVE: and // FSK_WAIVE: missing [RULE_ID]
+            # 5) V26b catches malformed // WAIVE: and // FSK_WAIVE: missing [RULE_ID]
             bad_waive_sv = base.replace(
                 '// DATA: 输入使能、数据与输出端口',
                 '// WAIVE: missing bracket\n    // FSK_WAIVE: missing bracket\n    // DATA: 输入使能、数据与输出端口',
@@ -472,7 +474,8 @@ class TemplateRulesTests(unittest.TestCase):
                 [sys.executable, '-B', str(cli), 'check', '--rule', 'V26', '--json', '--root', tmp, str(p_bw)],
                 capture_output=True, text=True, encoding='utf-8',
             ).stdout)['files'][0]['rules']}
-            self.assertEqual(len(r_bw['V26']), 2, r_bw['V26'])
+            self.assertEqual(r_bw['V26a'], [])
+            self.assertEqual(len(r_bw['V26b']), 2, r_bw['V26b'])
 
             # 6) Abolished //---- subtitle is rejected by BOTH V5 and V10, while //==== section boxes remain exempt
             legacy_sub_sv = base.replace(
@@ -752,7 +755,7 @@ class TemplateRulesTests(unittest.TestCase):
             self.assertTrue(run_rules('tbl_bad.sv', table_bad, ['R34'])['R34'])
             tbl_fixed = fix_r34(table_bad.encode('utf-8'), '.sv').decode('utf-8')
             self.assertEqual(run_rules('tbl_fix.sv', tbl_fixed, ['R34', 'R41', 'R59', 'R63', 'V16']),
-                             {'R34': [], 'R41': [], 'R59': [], 'R63': [], 'V16': []})
+                             {'R34': [], 'R41': [], 'R59': [], 'R63': [], 'V16a': [], 'V16b': []})
 
             p_tidy = Path(tmp) / 'tbl_tidy.sv'
             p_tidy.write_text(table_bad, encoding='utf-8', newline='\n')
@@ -1465,7 +1468,7 @@ class TemplateRulesTests(unittest.TestCase):
                 "always_ff @( posedge i_clk ) begin\n"
                 "    q_r <= i_a;\n"
                 "end\n"
-                "// WAIVE[V32]: 经评审的半周期外设采样路径\n"
+                "// WAIVE[V32b]: 经评审的半周期外设采样路径\n"
                 "always_ff @( negedge i_clk ) begin\n"
                 "    q_r <= i_a;\n"
                 "end\n"
@@ -1475,6 +1478,10 @@ class TemplateRulesTests(unittest.TestCase):
                 "endmodule\n"
             )
             rules = ['R09', 'V29', 'V30', 'V31', 'V32', 'V33', 'V34']
+            expected_atomic = [
+                'R09', 'V29a', 'V29b', 'V30a', 'V30b', 'V30c', 'V30d',
+                'V31', 'V32a', 'V32b', 'V33', 'V34',
+            ]
             p_bad = Path(tmp) / 'bad.sv'
             p_good = Path(tmp) / 'good.sv'
             p_bad.write_text(bad_sv, encoding='utf-8', newline='\n')
@@ -1491,15 +1498,20 @@ class TemplateRulesTests(unittest.TestCase):
             bad_res = run_set(p_bad)
             self.assertEqual(len(bad_res['R09']), 1)
             self.assertEqual(bad_res['R09'][0]['warning_level'], 'serious')
-            self.assertEqual(len(bad_res['V29']), 2)  # casex + full_case
-            self.assertEqual(len(bad_res['V30']), 3)  # #1 + === + initial
+            self.assertEqual(len(bad_res['V29a']), 1)  # casex
+            self.assertEqual(len(bad_res['V29b']), 1)  # full_case
+            self.assertEqual(len(bad_res['V30a']), 1)  # #1
+            self.assertEqual(len(bad_res['V30b']), 1)  # ===
+            self.assertEqual(len(bad_res['V30c']), 0)  # no force/release in this fixture
+            self.assertEqual(len(bad_res['V30d']), 1)  # initial
             self.assertEqual(len(bad_res['V31']), 1)  # static function
-            self.assertEqual(len(bad_res['V32']), 2)  # gated clk + mixed negedge
+            self.assertEqual(len(bad_res['V32a']), 1)  # gated clk
+            self.assertEqual(len(bad_res['V32b']), 1)  # mixed negedge
             self.assertEqual(len(bad_res['V33']), 1)  # i_a / i_b (NOT % 10, NOT CLK_FREQ_HZ / 50)
             self.assertEqual(len(bad_res['V34']), 1)  # CNT_W'(1) bare signed decimal size-cast
 
             good_res = run_set(p_good)
-            for rid in rules:
+            for rid in expected_atomic:
                 self.assertEqual(good_res[rid], [], f'{rid} unexpected findings: {good_res[rid]}')
 
     def test_v28_v33_v34_audit_edge_cases_and_rule_doc_examples(self):

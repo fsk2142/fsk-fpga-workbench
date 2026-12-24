@@ -583,6 +583,34 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
             self.assertNotIn("m_vectors", infos[0]["message"])
             self.assertNotIn("m_pkg", infos[0]["message"])
 
+    def test_doctor_text_mode_aggregates_info_and_verbose_expands(self):
+        with TemporaryDirectory() as tmp:
+            sub = make_subsystem(Path(tmp).resolve())
+            mod = make_module(sub, "m_info_agg")
+            base = (
+                PLUGIN_ROOT / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv"
+            ).read_text(encoding="utf-8")
+            # Inject two V20a review items so habits emits two INFO issues under D7
+            rtl = base.replace(
+                "                logic   [DATA_W-1:0]                                data_d;",
+                "                logic                                               init_a = 1'b0;\n"
+                "                logic                                               init_b = 1'b1;\n"
+                "                logic   [DATA_W-1:0]                                data_d;",
+            ).replace(
+                "module rtl_register_template",
+                "module m_info_agg",
+            )
+            (mod / "rtl" / "m_info_agg.sv").write_text(rtl, encoding="utf-8", newline="\n")
+
+            p_agg = run_cli("doctor", str(mod))
+            self.assertIn("[D7][INFO] [habits:V20a] x2（涉及 1 个文件）", p_agg.stdout)
+            self.assertIn("--verbose", p_agg.stdout)
+            self.assertNotIn("声明中的赋值需核对类型", p_agg.stdout)
+
+            p_verb = run_cli("doctor", "--verbose", str(mod))
+            self.assertEqual(p_verb.stdout.count("[habits:V20a]"), 2, p_verb.stdout)
+            self.assertIn("声明中的赋值需核对类型", p_verb.stdout)
+
 
 class DownstreamSkillLinkTests(unittest.TestCase):
     def test_downstream_three_skill_reference_links_exist(self):

@@ -520,13 +520,13 @@ class CdcRdcAnalyzer:
                 loc = info.get("loc")
                 if loc is not None:
                     self.runner._add(
-                        "M19",
+                        "M19a",
                         loc,
                         f"多比特信号 '{name}'（位宽 {info['width']}）带 ASYNC_REG 属性；"
                         "ASYNC_REG 只能用于单比特同步链，多比特总线应改用 Gray 码或 XPM CDC/FIFO。",
                     )
 
-        # M19 CDC-10 still applies to the 1-bit shift-in source of a valid
+        # M19b CDC-10 still applies to the 1-bit shift-in source of a valid
         # multi-stage shift-register synchronizer.
         for key, sinfo in self.shift_sync.items():
             if sinfo.get("plain"):
@@ -535,7 +535,7 @@ class CdcRdcAnalyzer:
             if loc is None:
                 continue
             self.runner._add(
-                "M19",
+                "M19b",
                 loc,
                 f"组合逻辑直接驱动 ASYNC_REG 移位同步器 '{sinfo.get('name', key)}' 首级（CDC-10）；"
                 "同步器首级前不允许插入组合逻辑，请先寄存源信号或改为 XPM CDC。",
@@ -1005,7 +1005,7 @@ class CdcRdcAnalyzer:
                 loc = self.async_reg_symbols.get(head, {}).get("loc")
             if not plain and loc is not None:
                 self.runner._add(
-                    "M19",
+                    "M19b",
                     loc,
                     f"组合逻辑直接驱动 ASYNC_REG 同步链首级 '{head_name}'（CDC-10）；"
                     "同步器首级前不允许插入组合逻辑，请先寄存源信号或改为 XPM CDC。",
@@ -1041,7 +1041,7 @@ class CdcRdcAnalyzer:
                 for c, _s, _d in items
             )
             self.runner._add(
-                "M19",
+                "M19c",
                 loc,
                 f"源时钟域寄存器 '{src_info.get('name', src)}' 扇出到同一目的时钟域 "
                 f"'{dest_domain}' 的 {len(items)} 条 ASYNC_REG 同步链（{heads}，CDC-11）；"

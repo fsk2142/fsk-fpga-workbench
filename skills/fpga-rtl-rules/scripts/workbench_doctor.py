@@ -1092,8 +1092,40 @@ def _run_semantic_checks(root: Path, manifest: dict, issues):
                         )
 
 
+def _render_text_issues(issues: list[dict], verbose: bool = False):
+    """输出文本模式巡检明细：ERROR/WARN 全量逐行输出，INFO 默认按规则标签聚合。"""
+    actionable = [i for i in issues if i["severity"] != "INFO"]
+    info_items = [i for i in issues if i["severity"] == "INFO"]
+    for i in actionable:
+        print(f"[{i['code']}][{i['severity']}] {i['path']} - {i['message']}")
+    if not info_items:
+        return
+    if verbose:
+        for i in info_items:
+            print(f"[{i['code']}][{i['severity']}] {i['path']} - {i['message']}")
+        return
+    grouped = {}
+    ungrouped = []
+    for i in info_items:
+        m_tag = re.match(r"^\[([^\]]+)\]", i["message"])
+        if m_tag:
+            key = (i["code"], m_tag.group(1))
+            entry = grouped.setdefault(key, {"count": 0, "files": set()})
+            entry["count"] += 1
+            entry["files"].add(i["path"])
+        else:
+            ungrouped.append(i)
+    for i in ungrouped:
+        print(f"[{i['code']}][{i['severity']}] {i['path']} - {i['message']}")
+    if grouped:
+        total_grouped = sum(v["count"] for v in grouped.values())
+        for (code, tag), meta in sorted(grouped.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+            print(f"[{code}][INFO] [{tag}] x{meta['count']}（涉及 {len(meta['files'])} 个文件）")
+        print(f"提示：以上 {total_grouped} 条 INFO 告警已按规则聚合，传 --verbose 展开逐行明细。")
+
+
 def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_core: bool = False,
-               semantic: bool = False) -> int:
+               semantic: bool = False, verbose: bool = False) -> int:
     root = root.resolve(strict=True)
     issues = []
     rtl_index = {}
@@ -1243,8 +1275,7 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
     else:
         print(f"Doctor 巡检：{root}")
         print(f"结果：{'PASS' if passed else 'FAIL'}（ERROR={errors}, WARN={warnings}, INFO={infos}）")
-        for i in issues:
-            print(f"[{i['code']}][{i['severity']}] {i['path']} - {i['message']}")
+        _render_text_issues(issues, verbose=verbose)
 
     return 0 if passed else 1
 
@@ -1258,6 +1289,7 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="输出 UTF-8 JSON")
     parser.add_argument("--skip-core", action="store_true", help="跳过 D7 RTL core 静态检查")
     parser.add_argument("--semantic", action="store_true", help="可选启用 pyslang 语义检查（D8，需 pyslang 12.3+）")
+    parser.add_argument("--verbose", action="store_true", help="文本模式下展开全部逐行 INFO 明细（默认按规则聚合）")
     args = parser.parse_args(argv)
     return run_doctor(
         args.root,
@@ -1265,6 +1297,7 @@ def main(argv=None):
         as_json=args.json,
         skip_core=args.skip_core,
         semantic=args.semantic,
+        verbose=args.verbose,
     )
 
 

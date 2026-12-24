@@ -106,12 +106,12 @@ if (timeout_hit) begin
 end
 ```
 
-- `V29`：禁止使用 `casex` 与 `synthesis full_case` 等综合指导注释。
+- `V29a`/`V29b`：禁止使用 `casex` 与 `synthesis full_case` 等综合指导注释。
 - `R18`：`case` 语句必须显式给出 `default`，防止状态缺失时推断锁存。
 - `V23`：所有 `if/else` 分支必须带 `begin/end`，禁止单行裸语句。
 - `V9`：状态机次态、拍计数与事件输出必须拆分为单驱动 `always_ff`/`always_comb`。
 - `R16`：边沿过程用 `<=`，组合次态用 `=`，禁止混用赋值写法。
-- `V32`：同一模块不得对同一时钟混用 `posedge` 与 `negedge`。
+- `V32b`：同一模块不得对同一时钟混用 `posedge` 与 `negedge`。
 
 ## 4. 落地与验收
 

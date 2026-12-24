@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""只读检查已确认自有 FSK RTL 的 R01/R02/R61/V16；不解析 HDL。"""
+"""只读检查已确认自有 FSK RTL 的 R01/R02/R61/V16a/V16b；不解析 HDL。"""
 
 import argparse
 import fnmatch
@@ -10,8 +10,8 @@ import re
 import sys
 import unicodedata
 
-_TOTAL_RULES = 129
-SUPPORTED = ['R01', 'R02', 'R61', 'V16']
+_TOTAL_RULES = 137
+SUPPORTED = ['R01', 'R02', 'R61', 'V16a', 'V16b']
 NOT_CHECKED = f'V15 显示行宽、其他 {_TOTAL_RULES - len(SUPPORTED)} 条规则、HDL 语法、端口绑定、功能、CDC、综合及时序均未由本脚本检查。'
 EXCLUDED_PARTS = {'vendor', 'third_party', 'third-party', 'generated', 'ip',
                   'tb', 'testbench', 'testbenches', 'tests', 'backup', 'backups',
@@ -119,7 +119,7 @@ def check_file(path, excludes=()):
     if error_offset is not None:
         prefix = raw[bom:error_offset].decode('utf-8', errors='replace')
         add('R01', '不是有效 UTF-8；其他文本检查未运行。', len(prefix), error_offset)
-        result.update(status='fail', not_run_rules=['R02', 'V16'])
+        result.update(status='fail', not_run_rules=['R02', 'V16a', 'V16b'])
         return result
     result['checked_rules'] = SUPPORTED.copy()
     non_lf = re.search(r'\r\n|\r', text)
@@ -155,15 +155,15 @@ def check_file(path, excludes=()):
                 continue
             protection = protected(offset + tab.start())
             if protection == 'unresolved':
-                add('V16', 'Tab 所在词法区域未闭合，需人工确认。', offset + tab.start(), status='unresolved')
+                add('V16a', 'Tab 所在词法区域未闭合，需人工确认。', offset + tab.start(), status='unresolved')
             elif not protection:
-                add('V16', '普通排版使用空格，不能使用 Tab。', offset + tab.start())
+                add('V16a', '普通排版使用空格，不能使用 Tab。', offset + tab.start())
         if trailing:
             pos = offset + trailing.start()
             if protected(pos) or line[:trailing.start()].endswith('\\'):
-                add('V16', '尾随空白处于词法保护或物理续行边界，需人工确认。', pos, status='unresolved')
+                add('V16b', '尾随空白处于词法保护或物理续行边界，需人工确认。', pos, status='unresolved')
             else:
-                add('V16', '行尾有多余空白。', pos)
+                add('V16b', '行尾有多余空白。', pos)
         ending = NEWLINE.match(text, offset + len(line))
         offset += len(line) + (len(ending[0]) if ending else 0)
     result['status'] = ('fail' if any(x['status'] == 'warning' for x in result['findings']) else
@@ -199,7 +199,7 @@ def main(argv=None):
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print(status.upper() + ' [R01/R02/R61/V16 only]')
+        print(status.upper() + ' [R01/R02/R61/V16a/V16b only]')
         for item in results:
             print(item['status'] + ': ' + item['path'])
             for hit in item['findings']:

@@ -152,7 +152,7 @@ def rule_m17(runner):
                         loc = runner._node_location(selector) or runner._node_location(node)
                         vname = getattr(int_vars[key], "name", "")
                         runner._add(
-                            "M17",
+                            "M17a",
                             loc,
                             f"32 位 int/integer 变量 '{vname}' 直接作为数组下标；"
                             "请收窄为 $clog2 位宽的索引寄存器，避免 32 位比较/加减进入寻址路径。",
@@ -168,7 +168,7 @@ def rule_m17(runner):
                                 vname = getattr(int_vars[key], "name", "")
                                 loc = runner._node_location(node)
                                 runner._add(
-                                    "M17",
+                                    "M17a",
                                     loc,
                                     f"32 位 int/integer 变量 '{vname}' 参与比较器运算；"
                                     "请先收窄位宽或改为定宽无符号寄存器。",
@@ -188,7 +188,7 @@ def rule_m17(runner):
                         continue
                     loc = runner._node_location(node)
                     runner._add(
-                        "M17",
+                        "M17b",
                         loc,
                         f"{left_w} 位向量参与非常量动态移位，移位量宽 {right_w} 位；"
                         "全范围桶形移位器会占用大量 LUT，请拆分流水或收窄移位量。",
@@ -367,7 +367,7 @@ def rule_m23(runner):
                 continue
             loc = runner._node_location(node)
             runner._add(
-                "M23",
+                "M23c",
                 loc,
                 f"无符号 {width} 位表达式与常量 {const_val} 的比较结果恒为定值（恒真/恒假）；"
                 "请检查位宽或删除无效比较。",
@@ -593,7 +593,7 @@ def rule_m27(runner):
                 if modport is None or not str(modport).strip():
                     loc = runner._loc_of_symbol(node)
                     runner._add(
-                        "M27",
+                        "M27a",
                         loc,
                         f"接口端口 '{getattr(node, 'name', '')}' 未声明 modport；"
                         "请为接口端口绑定明确 modport，限制可见信号与方向。",
@@ -625,7 +625,7 @@ def rule_m27(runner):
                 display = str(full_path) if full_path else getattr(sym, "name", "")
                 loc = runner._node_location(node)
                 runner._add(
-                    "M27",
+                    "M27b",
                     loc,
                     f"可综合 RTL 出现跨实例层次引用 '{display}'；"
                     "请通过显式端口连接传递信号，禁止跨越子实例边界访问内部信号。",
@@ -822,7 +822,7 @@ def rule_m29(runner):
             emitted.add(key)
             port_name = getattr(node, "name", "") or "?"
             runner._add(
-                "M29",
+                "M29a",
                 loc,
                 f"内部子模块定义 '{def_name or '?'}' 使用 inout 双向端口 '{port_name}'；"
                 "内部子模块禁止 inout，请拆分为单向 i/o/t 端口，"
@@ -872,7 +872,7 @@ def rule_m29(runner):
                 emitted.add(key)
                 literal = str(getattr(sub, "value", "")) or "z"
                 runner._add(
-                    "M29",
+                    "M29b",
                     loc,
                     f"内部子模块定义 '{def_name or '?'}' 用三态字面量 {literal} 驱动赋值右值；"
                     "内部子模块禁止三态输出，请改为单向 o/t 端口，"

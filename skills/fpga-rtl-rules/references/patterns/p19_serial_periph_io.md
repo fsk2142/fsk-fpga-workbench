@@ -10,8 +10,8 @@
 | **16× 过采样参数** | `BAUD_TICK_DIV` 参数化并做下界守卫（`< 2` 钳位到 2，R65），仿真可缩微到 2–16 加速 | 硬编码分频导致长仿真不可达或 `$clog2` 退化 |
 | **起始位中点确认** | 检测低电平后等半比特（8/16 拍）中点再次采样确认，仍为低才进入数据位 | 起始毛刺直接触发整帧错收 |
 | **帧错粘滞上报** | 停止位中点采样为 0 置位粘滞位，硬件置位优先于软件清零 | 帧错一闪而过或软件清零覆盖同拍硬件置位 |
-| **SPI 时钟域契约** | 系统时钟域生成 `sclk_q`，按 `CPOL/CPHA` 组合译码单拍 `sclk_sample_en`/`sclk_shift_en`（V32） | 把外部 `sclk` 当内部逻辑时钟或用 LUT 门控时钟，引发时序与毛刺问题 |
-| **I2C 开漏三线** | 核心只暴露 `i_scl_in`/`o_scl_t` 与 `i_sda_in`/`o_sda_t`，顶层 IOBUF 的 I 端恒接 `1'b0`，释放高阻令 `o_*_t=1'b1`（M29） | 模块内部 `inout` 或 `1'bz` 驱动，仿真与网表行为分歧且违反 M29 |
+| **SPI 时钟域契约** | 系统时钟域生成 `sclk_q`，按 `CPOL/CPHA` 组合译码单拍 `sclk_sample_en`/`sclk_shift_en`（V32a） | 把外部 `sclk` 当内部逻辑时钟或用 LUT 门控时钟，引发时序与毛刺问题 |
+| **I2C 开漏三线** | 核心只暴露 `i_scl_in`/`o_scl_t` 与 `i_sda_in`/`o_sda_t`，顶层 IOBUF 的 I 端恒接 `1'b0`，释放高阻令 `o_*_t=1'b1`（M29a/M29b） | 模块内部 `inout` 或 `1'bz` 驱动，仿真与网表行为分歧且违反 M29a/M29b |
 | **Clock Stretching** | 释放 `o_scl_t=1'b1` 后若同步化 `scl_sync` 为 `1'b0` 则暂停位计数，并配超时看门狗防总线锁死 | 拉伸期间仍计位导致采样错位，或从机长期拉低时整机挂死 |
 
 - 协议前提：SPI 4 种 `CPOL/CPHA` 组合均由系统时钟域单拍使能产生，外部引脚只输出 `o_spi_sclk`；I2C 顶层统一走 P17 的 `IOBUF` 三态隔离点；SCL/SDA 两路异步输入均先经 2FF 同步。
@@ -38,7 +38,7 @@ end
 assign baud_tick = (tick_cnt_q == TICK_MAX);
 (* ASYNC_REG = "TRUE" *) logic rx_meta;
 (* ASYNC_REG = "TRUE" *) logic rx_sync;
-// 异步串行引脚先经 2 级 ASYNC_REG 同步，空闲高电平且复位回高防误判起始位（V27/M19）
+// 异步串行引脚先经 2 级 ASYNC_REG 同步，空闲高电平且复位回高防误判起始位（V27/M19b）
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin rx_meta <= 1'b1; end else begin rx_meta <= i_uart_rx; end
 end
@@ -90,7 +90,7 @@ always_ff @( posedge i_clk ) begin
 end
 assign o_rx_data = rx_shift_q; assign o_frame_err = frame_err_q;
 // ==================== P19-B：SPI 4 种 CPOL/CPHA 模式在系统时钟域生成单拍使能 ====================
-// 外部 sclk 仅作引脚输出语义，严禁 LUT 门控时钟或把外部 sclk 当内部逻辑时钟（V32）
+// 外部 sclk 仅作引脚输出语义，严禁 LUT 门控时钟或把外部 sclk 当内部逻辑时钟（V32a）
 logic sclk_q;
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin sclk_q <= CPOL; end
@@ -100,13 +100,13 @@ end
 assign sclk_sample_en = i_spi_tick && ((sclk_q == CPOL) ^ CPHA);
 assign sclk_shift_en  = i_spi_tick && ((sclk_q != CPOL) ^ CPHA); assign o_spi_sclk = sclk_q;
 // ==================== P19-C：I2C 开漏三线（无 inout/无 1'bz）与 Clock Stretching ====================
-// 核心只暴露 i_scl_in/o_scl_t 与 i_sda_in/o_sda_t，顶层 IOBUF 的 I 端恒接 1'b0（开漏 out 恒 0，M29）
+// 核心只暴露 i_scl_in/o_scl_t 与 i_sda_in/o_sda_t，顶层 IOBUF 的 I 端恒接 1'b0（开漏 out 恒 0，M29a/M29b）
 assign o_scl_t = ~i_scl_drive_low; assign o_sda_t = ~i_sda_drive_low;
 (* ASYNC_REG = "TRUE" *) logic scl_meta;
 (* ASYNC_REG = "TRUE" *) logic scl_sync;
 (* ASYNC_REG = "TRUE" *) logic sda_meta;
 (* ASYNC_REG = "TRUE" *) logic sda_sync;
-// SCL 与 SDA 输入各自先经 2 级 ASYNC_REG 同步后再参与采样与拉伸判定（V27/M19）
+// SCL 与 SDA 输入各自先经 2 级 ASYNC_REG 同步后再参与采样与拉伸判定（V27/M19b）
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin scl_meta <= 1'b1; end else begin scl_meta <= i_scl_in; end
 end
@@ -144,12 +144,12 @@ always_ff @( posedge i_spi_sclk ) begin rx_shift_q <= {rx_shift_q[6:0], i_uart_r
 assign io_sda = i_sda_drive_low ? 1'b0 : 1'bz;
 ```
 - `V9`：同步链、节拍计数、状态机、采样计数、位序号、移位寄存器、帧错与拉伸计数必须各自单驱动。
-- `V27`/`M19`：2 级同步寄存器必须标注 `(* ASYNC_REG = "TRUE" *)` 且禁止组合前级与综合复制；UART RX、I2C SCL/SDA 同步链命名统一为 `*_meta`/`*_sync`。
-- `V32`/`M25`：禁止组合逻辑门控时钟与把外部 `sclk` 当内部时钟；SPI 采样/移位只用系统时钟域单拍使能。
-- `M29`：内部模块禁止 `inout` 与 `1'bz`，I2C 三态隔离只在顶层通过 P17 `IOBUF` 完成。
+- `V27`/`M19b`/`M19c`：2 级同步寄存器必须标注 `(* ASYNC_REG = "TRUE" *)` 且禁止组合前级与综合复制；UART RX、I2C SCL/SDA 同步链命名统一为 `*_meta`/`*_sync`。
+- `V32a`/`M25`：禁止组合逻辑门控时钟与把外部 `sclk` 当内部时钟；SPI 采样/移位只用系统时钟域单拍使能。
+- `M29a`/`M29b`：内部模块禁止 `inout` 与 `1'bz`，I2C 三态隔离只在顶层通过 P17 `IOBUF` 完成。
 - `R65`/`V28`：`BAUD_TICK_DIV` 下界守卫与 `$clog2` 退化保护必须同时保留，仿真缩微不得绕过守卫。
 ## 4. 落地与验收
 1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成十节骨架，迁入片段并按 `V9` 拆分全部寄存器。
-2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁；语义检查确认 0 `serious` 且无 `M13`/`M15`/`M17`/`M29`。
+2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁；语义检查确认 0 `serious` 且无 `M13`/`M15`/`M17a`/`M29a`/`M29b`。
 3. 仿真覆盖起始位毛刺、16× 过采样中点采样、停止位帧错粘滞、SPI 4 种 `CPOL/CPHA` 组合与 I2C Clock Stretching 超时。
 4. 上板前按 `fpga-handoff-release` 的 `board-bringup-ila-sop.md` 核查串行引脚与 P17 `IOBUF` 隔离。

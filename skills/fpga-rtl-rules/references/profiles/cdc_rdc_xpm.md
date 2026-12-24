@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 同源整数分频 | `BUFGCE` + `BUFGCE_DIV` + `CLOCK_DELAY_GROUP` | 占用多路 MMCM 输出或误设异步组 |
 | 7 系列分频 | `BUFR` 或同 MMCM 多路 `BUFG` | 误用 `set_clock_groups -asynchronous` |
-| 动态切换时钟 | `BUFGMUX`/`BUFGCTRL` + 互斥时钟组 | 组合逻辑门控时钟（`V32`） |
+| 动态切换时钟 | `BUFGMUX`/`BUFGCTRL` + 互斥时钟组 | 组合逻辑门控时钟（`V32a`） |
 | 域级低功耗 | 源头 `BUFGCE` CE 关断 | 向全片触发器广播 CE |
 
 ## 2. 系统级 RDC 三道防线

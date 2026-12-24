@@ -1,32 +1,33 @@
 # -*- coding: utf-8 -*-
-"""用途：检查 V20 声明初始化与层次引用，输出可定位的源码诊断。"""
+"""用途：检查 V20a 声明初始化需核对例外，输出可定位的源码诊断。"""
 
 import re
 from fpga_rtl_format_common import Finding, run
 from fpga_rtl_format_common.layout import SUBLIKE, attribute_layout, standalone_comments
 
 
-RULE_ID = "V20"
-TITLE = "声明初始化与层次引用"
+RULE_ID = "V20a"
+TITLE = "声明初始化需核对例外"
 CATEGORY = "construct"
 COVERAGE = "partial"
 
 INITIALIZER = re.compile(r"^[ \t]*(logic|reg|wire|bit)[ \t]+(?:\[[^\r\n\]]+\][ \t]*)?\w+[ \t]*(=)(?!=)")
-HIERARCHY = re.compile(r"\b(?:u|g)_\w+\.\w+")
 EXEMPTION = re.compile(r"//[ \t]*DECL_INIT_EXEMPT\b[ \t]*(?::[ \t]*(.*))?")
 PLACEHOLDER = re.compile(r"(?:todo|tbd|n/?a|无|待补|待确认|同上)[\s.!。！…]*", re.I)
 
 
 def check(source):
-    """检查初值及可能的层次引用，仅对紧邻标记的变量声明应用例外。"""
+    """检查声明处初值赋值，仅对紧邻 DECL_INIT_EXEMPT 标记的非 wire 变量放行。"""
     comments = {row: comment for row, comment, _ in standalone_comments(source)}
-    code, lines, attached = attribute_layout(source)
+    _code, lines, attached = attribute_layout(source)
     attribute_rows = {
         row
         for target, attributes in attached.items() if INITIALIZER.match(lines[target])
         for attribute in attributes
-        for row in range(source.point(attribute.start())["line"] - 1,
-                         source.point(attribute.end() - 1)["line"])
+        for row in range(
+            source.point(attribute.start())["line"] - 1,
+            source.point(attribute.end() - 1)["line"],
+        )
         if not lines[row].strip()
     }
     reason = ""
@@ -53,17 +54,19 @@ def check(source):
         if initializer:
             start = source.starts[row] + initializer.start(2)
             if reason and initializer[1] != "wire":
-                yield Finding(start, start + 1,
-                              f"允许保留声明初值。第 {marker_line} 行例外理由：{reason}",
-                              "info", None)
+                yield Finding(
+                    start,
+                    start + 1,
+                    f"允许保留声明初值。第 {marker_line} 行例外理由：{reason}",
+                    "info",
+                    None,
+                )
                 in_group = True
             else:
                 reason = ""
                 yield Finding(start, start + 1, "声明中的赋值需核对类型及项目例外。", "review", None)
         else:
             reason = ""
-    for match in HIERARCHY.finditer(code):
-        yield Finding(*match.span(), "可能的层次路径需核对绑定及项目例外。", "review", None)
 
 
 if __name__ == "__main__":

@@ -108,7 +108,7 @@ always_ff @(posedge i_core_clk) active_cfg <= shadow_cfg;
 - `V9`：`shadow_cfg`、`hold_cfg` 与 `active_cfg` 必须各自单驱动 `always_ff`。
 - `V24`：复位分支独立且优先，业务条件不得与复位条件合并。
 - `V27`：跨时钟域同步寄存器声明必须标注 `(* ASYNC_REG = "TRUE" *)` 且不得复制。
-- `V30`：可综合 RTL 禁止使用 `initial` 初始化配置寄存器。
+- `V30d`：可综合 RTL 禁止使用 `initial` 初始化配置寄存器。
 
 ## 4. 落地与验收
 

@@ -6,7 +6,7 @@
 
 | 机制 | 确定性硬件语义 | 典型错法与事故机理 |
 | --- | --- | --- |
-| **异步引脚同步** | 外部按键/光耦告警先经 2 级 `(* ASYNC_REG = "TRUE" *)` 触发器同步（V27/M19），严禁直驱计数逻辑 | 组合毛刺或亚稳态直接进入业务计数 |
+| **异步引脚同步** | 外部按键/光耦告警先经 2 级 `(* ASYNC_REG = "TRUE" *)` 触发器同步（V27/M19b），严禁直驱计数逻辑 | 组合毛刺或亚稳态直接进入业务计数 |
 | **参数化去抖** | `STABLE_CYCLES` 为公开 parameter：板上取物理毫秒级计数，仿真重载 4–32 拍加速；任意毛刺回稳态即归零重计 | 硬编码长计数导致长超时分支仿真不可达 |
 | **三态唯一隔离** | 核心业务模块只暴露 `i_io_in/o_io_out/o_io_t` 三线；仅顶层或 `rtl/arch/` 例化 `IOBUF`，`T=1'b1` 为高阻输入、`T=1'b0` 为输出驱动 | 内部逻辑写 `1'bz` 被综合改写为 MUX，仿真与网表行为分歧 |
 | **上电高阻** | `(* IOB = "TRUE" *)` 输出寄存，`pad_t_q` 复位强制 `1'b1` 防上电瞬间与外部总线驱动冲突 | 复位期驱动外部总线导致短路或总线争用 |
@@ -30,7 +30,7 @@ localparam logic [DEB_CNT_W-1:0] DEB_CNT_MAX = DEB_CNT_W'(STABLE_MAX_U);
 localparam logic [DEB_CNT_W-1:0] DEB_CNT_ONE = DEB_CNT_W'(1'b1); // V34 合规且兼容 DEB_CNT_W==1
 (* ASYNC_REG = "TRUE" *) logic pin_meta_q;
 (* ASYNC_REG = "TRUE" *) logic pin_sync_q;
-// 2 级同步链各自单驱动，严禁被后端复制（V9/V27/M19）
+// 2 级同步链各自单驱动，严禁被后端复制（V9/V27/M19b/M19c）
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin pin_meta_q <= IDLE_LVL; end
     else            begin pin_meta_q <= i_async_pin; end
@@ -132,9 +132,9 @@ assign io_ext_pad  = i_core_io_t ? 1'bz : i_core_io_out;
 ```
 
 - `V9`：同步链、去抖电平、计数器、`pad_t_q`/`pad_out_q` 与粘滞位必须各自单驱动 `always_ff`。
-- `V27`/`M19`：2 级同步寄存器必须标注 `(* ASYNC_REG = "TRUE" *)` 且禁止复制与组合前级。
+- `V27`/`M19b`/`M19c`：2 级同步寄存器必须标注 `(* ASYNC_REG = "TRUE" *)` 且禁止复制与组合前级。
 - `V34`/`M28`：`DEB_CNT_W` 与 `WDOG_W` 常量用定宽 `'(1'b1)` 或带基数形式，兼容位宽 1 与参数缩微。
-- `V32`/`M25`：禁止组合逻辑门控时钟（改用触发器使能或源头 `BUFGCE`），组合 ready 必须受复位门控。
+- `V32a`/`M25`：禁止组合逻辑门控时钟（改用触发器使能或源头 `BUFGCE`），组合 ready 必须受复位门控。
 - 三态隔离：业务模块内部严禁 `1'bz`；`IOBUF` 仅允许在板级顶层或 `rtl/arch/` 唯一例化点出现，`pad_t_q` 复位必须为 `1'b1`。
 - 可观测口径：`i_csr_obs_w1c` 必须 2-bit 与 `obs_sticky_q` 对齐；`wdog_timeout_evt` 电平语义需在 CSR 文档中明确为“持续卡死保持置位”。
 

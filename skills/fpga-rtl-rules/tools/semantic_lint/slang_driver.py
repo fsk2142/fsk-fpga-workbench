@@ -75,11 +75,11 @@ OPTION_RULE_MAP = {
     "empty-input-connection": "M04",
     "empty-inout-connection": "M04",
     "unconnected-inout-port": "M04",
-    "seq-no-match": "M06",
-    "logical-op-parentheses": "M06",
+    "seq-no-match": "M06a",
+    "logical-op-parentheses": "M06b",
     "range-width-oob": "M14",
-    "shift-count-overflow": "M23",
-    "signed-logical-shift": "M23",
+    "shift-count-overflow": "M23a",
+    "signed-logical-shift": "M23b",
 }
 
 

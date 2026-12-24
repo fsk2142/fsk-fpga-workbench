@@ -5,7 +5,7 @@
 
 > **门禁分级索引**：
 > - **`core`（不可豁免硬门禁）**：`R24`、`R34`、`R23`、`R25`、`R49`、`R52`、`R26`、`R27`、`R07`、`R60`
-> - **`habits`（可 `// WAIVE` 豁免）**：`V9`、`V24`、`R15`、`R16`、`F1`、`F2`、`R18`、`V23`、`R17`、`V20`、`V21`、`O01`、`O02`、`R09`、`V27`、`V28`、`V29`、`V30`、`V31`、`V32`、`V33`、`V34`
+> - **`habits`（可 `// WAIVE` 豁免）**：`V9`、`V24`、`R15`、`R16`、`F1`、`F2`、`R18`、`V23`、`R17`、`V20a`、`V20b`、`V21`、`O01`、`O02`、`R09`、`V27`、`V28`、`V29a`、`V29b`、`V30a`、`V30b`、`V30c`、`V30d`、`V31`、`V32a`、`V32b`、`V33`、`V34`
 > - **`full`（按需人工/深度复核）**：`K1`、`R31`
 
 ## V9 单一过程驱动目标
@@ -74,9 +74,13 @@ if、else if、case、casez、casex、for 等控制关键字与开括号之间�
 
 endmodule、endpackage、endfunction、endtask、endgenerate、endcase 等闭合关键字独立成行并与所属起始层级对齐，保留合法标签及必需尾随语法。不移动未知宏区或未配对结构。
 
-## V20 声明初始化与层次引用
+## V20a 声明初始化需核对例外
 
-普通声明与驱动分开。区分变量初值、net 声明驱动及真实层次引用；pkg::name、结构体成员不是层次访问。已确认的变量初值例外在对应声明/连续声明组正上方写 // DECL_INIT_EXEMPT: 明确理由，记为 info。若声明带独立属性，标记写在属性前。空行、标题、编译指令、其他代码或新注释终止覆盖。单独确认行为仿真初值、综合属性和硬件上电语义，保留外部绑定。
+普通声明与驱动分开，区分变量初值与 `wire` 声明驱动。已确认的非 `wire` 变量初值例外在对应声明/连续声明组正上方写 `// DECL_INIT_EXEMPT: 明确理由`，记为 `info`。若声明带独立属性，标记写在属性前；空行、标题、编译指令、其他代码或新注释终止覆盖。单独确认行为仿真初值、综合属性和硬件上电语义。CLI 使用 `--rule V20` 可同时展开 `V20a`/`V20b`。
+
+## V20b 源码中禁止层次引用路径
+
+可综合 RTL 源码中禁止跨实例或跨生成块层次引用路径（如 `u_sub.sig`、`g_lane.sig`），信号传递须通过显式模块端口；`pkg::name` 与结构体成员访问不是层次引用，发现疑似层次路径时记待核对并保留外部绑定。
 
 ## V21 端口连接表达式
 
@@ -130,29 +134,49 @@ SV 常量连接遵守 R30 的宽度边界；接口端口连接匹配该端口要
 
 对模块参数或常量调用 `$clog2(PARAM)`（且未紧接 `+ 1` 等正向偏移）时，若 `PARAM == 1` 将返回 `0` 并导致 `[ADDR_W-1:0]` 退化为 `[-1:0]` 非法位宽。同一声明或语句内应具备 `PARAM <= 1`、`PARAM > 1` 等边界保护（如 `(DEPTH <= 1) ? 1 : $clog2(DEPTH)`）；若参数下界已由架构或断言明确保证 `>= 2`，可在正上方使用 `// WAIVE[V28]: <具体理由>` 显式豁免。
 
-## V29 禁 casex 与综合指导注释
+## V29a 可综合 RTL 禁止使用 casex
 
-可综合 RTL 禁止使用 `casex`（仿真中会将未知态 X 当作通配符掩盖未初始化缺陷；掩码译码可改用显式位切片、`if-else` 或带 `default` 的 `casez`），且禁止书写 `// synopsys full_case`、`// synopsys parallel_case`、`// synthesis full_case` 等仅作用于综合的指导注释，避免综合与仿真分歧。
+可综合 RTL 禁止使用 `casex`（仿真中会将未知态 X 当作通配符掩盖未初始化缺陷）；需要掩码译码请改用显式位切片、`if-else` 或带完备 `default` 的 `casez`。CLI 使用 `--rule V29` 可同时展开 `V29a`/`V29b`。
 
-## V30 可综合 RTL 禁仿真语句与四态全等
+## V29b 禁止 full_case / parallel_case 综合指导注释
 
-除 `` `ifndef SYNTHESIS ``、`` `ifdef SIMULATION ``、`` `ifdef FORMAL ``、`` `ifdef SIM_* `` 及 `translate_off/on` 仿真保护区域外，可综合 RTL 禁止出现 `#delay` 延时语句、`===`/`!==` 四态全等、`force`/`release`，以及非 RAM `$readmemh`/`$readmemb` 初始化且未标注 `// DECL_INIT_EXEMPT:` 的 `initial` 块。
+可综合 RTL 禁止书写 `// synopsys full_case`、`// synopsys parallel_case`、`// synthesis full_case` 等仅作用于综合、不影响仿真的指导注释，避免综合网表与前仿真严重分歧；请补齐完备 `default` 分支或改写为显式互斥条件。
+
+## V30a 可综合 RTL 禁止仿真延时
+
+除 `` `ifndef SYNTHESIS ``、`` `ifdef SIMULATION ``、`` `ifdef FORMAL ``、`` `ifdef SIM_* `` 及 `translate_off/on` 仿真保护区域外，可综合 RTL 禁止书写 `#delay` 延时语句或赋值延时（综合器会直接忽略，造成前后仿真时序分歧）。CLI 使用 `--rule V30` 可同时展开 `V30a`–`V30d`。
+
+## V30b 可综合 RTL 禁止四态全等运算符
+
+除仿真保护区域外，可综合 RTL 禁止使用四态全等运算符 `===`/`!==`（综合器会静默降级为 `==`/`!=`，引发仿真与硬件行为分歧）；请改用 `==`/`!=`，四态 X/Z 断言请放入 `` `ifndef SYNTHESIS `` 块。
+
+## V30c 可综合 RTL 禁止 force 与 release
+
+除仿真保护区域外，可综合 RTL 禁止使用仿真激励关键字 `force` 与 `release`；故障注入或强制驱动须移入测试平台或 `` `ifndef SYNTHESIS `` 块。
+
+## V30d 可综合 RTL 禁止非豁免 initial 块
+
+除仿真保护区域、RAM `$readmemh`/`$readmemb` 初始化以及正上方标注 `// DECL_INIT_EXEMPT:` 的例外外，可综合 RTL 禁止使用 `initial` 块（运行期热复位不会重新执行，请改用正式复位逻辑）。
 
 ## V31 可综合 SV 函数显式声明 automatic
 
 SystemVerilog 文件中可综合 `function` 必须显式声明为 `function automatic`（默认 `static` 生命周期在多调用点并发求值时会共享局部变量引发串扰）。`import`/`export`/`extern` 原型及仿真保护区域不在此列。
 
-## V32 禁手工组合门控时钟与同模块混用正负沿
+## V32a 禁止手工组合逻辑门控或切换时钟
 
-禁止在 `assign` 中用组合逻辑（`&`/`|`/`^`/`?`）直接门控或切换时钟网络（会产生毛刺与 `TIMING-14` 保持违例，须改用触发器 CE 使能或 `BUFGCE`/`BUFGMUX` 原语），且同一模块内不得对同一时钟同时使用 `posedge` 与 `negedge`（半周期路径或特殊外设桥接需评估后以 `// WAIVE[V32]:` 豁免，双沿 I/O 隔离例化 `IDDR`/`ODDR`）。
+禁止在 `assign` 中用组合逻辑（`&`/`|`/`^`/`?`）直接门控或切换时钟网络（会产生毛刺、时钟偏斜与 `TIMING-14` 保持违例），须改用触发器 CE 使能或例化 `BUFGCE`/`BUFGMUX` 原语；非时钟网络请调整命名或用 `// WAIVE[V32a]:` 说明。CLI 使用 `--rule V32` 可同时展开 `V32a`/`V32b`。
+
+## V32b 同一模块禁止混用同一时钟正负沿
+
+同一模块内不得对同一时钟同时使用 `posedge` 与 `negedge`（可用周期减半且对占空比敏感，Vivado `CLOCK-1`）；双沿 I/O 请隔离例化 `IDDR`/`ODDR`，确需半周期路径请评估后以 `// WAIVE[V32b]:` 豁免。
 
 ## V33 可综合数据通路禁非常量运行时除法与取模
 
-可综合数据通路中禁止对运行期非常量信号除数使用 `/` 或 `%` 运算符（单拍组合除法极易展开出数十级逻辑导致时序崩溃）；编译期 `parameter`/`localparam`、`generate` 条件头与常量除数（如 `/ 2`、`% 10`）自动放行（`generate` 块体内的运行期信号除法照常拦截），运行期除法应改用多拍流水除法器、牛顿迭代或常量定标乘移位。
+可综合数据通路中禁止对运行期非常量信号除数（含 `$unsigned(sig)`、`$signed(sig)` 或位宽强转包裹的非常量除数）使用 `/` 或 `%` 运算符（单拍组合除法极易展开出数十级逻辑导致时序崩溃）；编译期 `parameter`/`localparam`、`generate` 条件头与常量除数（如 `/ 2`、`% 10`）自动放行（`generate` 块体内的运行期信号除法照常拦截），运行期除法应改用多拍流水除法器、牛顿迭代或常量定标乘移位。
 
 ## V34 位宽强转禁止裸十进制字面量
 
-在 SystemVerilog 位宽强转中禁止书写 `CNT_W'(1)`、`IDX_W'(0)` 等裸十进制字面量（按 IEEE 1800，裸十进制整数为 `bit signed`，强转后仍为有符号类型，与无符号 `logic` 运算会触发 `-Warith-op-mismatch` 与隐式符号混算）；无符号定宽常数须使用定基无符号字面量如 `CNT_W'(1'b1)`、`IDX_W'(1'b0)`、`CNT_W'('d10)`。若确需有符号常数请显式标注 `signed'(...)` 或用 `// WAIVE[V34]:` 说明。
+在 SystemVerilog 位宽强转中禁止书写 `CNT_W'(1)`、`IDX_W'(0)` 等裸十进制字面量（按 IEEE 1800，裸十进制整数为 `bit signed`，强转后仍为有符号类型，与无符号 `logic` 运算会触发 `-Warith-op-mismatch` 与隐式符号混算）；无符号定宽常数须使用定基无符号字面量如 `CNT_W'(1'b1)`、`IDX_W'(1'b0)`、`CNT_W'('d10)`（支持显式 `fsk_wb.py tidy --rule V34 --apply` 安全自动改写未豁免位置）。若确需有符号常数请显式标注 `signed'(...)` 或用 `// WAIVE[V34]:` 说明。
 
 ## SystemVerilog 接口与包导入
 
