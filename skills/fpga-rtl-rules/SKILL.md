@@ -44,7 +44,7 @@ description: "写 FPGA RTL、改 Verilog/SystemVerilog、整理 .sv/.v 格式、
 | `CDC_RDC` | 多时钟域、软硬混合复位、XPM | [cdc_rdc_xpm.md](references/profiles/cdc_rdc_xpm.md)、[p10_atomic_shadow_regs_cdc.md](references/patterns/p10_atomic_shadow_regs_cdc.md)、[p11_multiclock_reset_seq_rdc.md](references/patterns/p11_multiclock_reset_seq_rdc.md) |
 | `SYS_INT` | 板级封装、IPI BD、SSI 多 SLR、Versal | [sys_ipi_ssi_versal.md](references/profiles/sys_ipi_ssi_versal.md)、[p09_src_sync_io_xdc.md](references/patterns/p09_src_sync_io_xdc.md)、[p11_multiclock_reset_seq_rdc.md](references/patterns/p11_multiclock_reset_seq_rdc.md)、[p17_io_debounce_obs.md](references/patterns/p17_io_debounce_obs.md)、[p19_serial_periph_io.md](references/patterns/p19_serial_periph_io.md) |
 
-新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（55 条排版、骨架与注释结构）与 `habits`（37 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor`；Antigravity 另接入编辑后自动 hook，DSH 由技能/手工命令触发）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
+新建或修改 RTL 文件后，宿主有 Python 3.10 或更新版本时，按[工具说明](references/format-tidy.md)对本次改动文件运行 `core`（55 条排版、骨架与注释结构）与 `habits`（41 条编写习惯、命名、标签词表与硬件防错）两项自动门禁（均已接入 `fsk_wb.py doctor`；Antigravity 另接入编辑后自动 hook，DSH 由技能/手工命令触发）。合理架构例外可在块或连续组上方加 `// WAIVE[RULE_ID]: <具体理由>` 豁免 `habits` 告警。交付前处理已确认的违规，并记录仍待确认的项目。
 
 ```text
 python -B "<skill>/scripts/fsk_wb.py" check --profile core --json --root "<project>" "<edited-rtl-file>"

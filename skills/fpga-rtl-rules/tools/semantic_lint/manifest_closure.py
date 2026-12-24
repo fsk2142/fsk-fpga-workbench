@@ -19,6 +19,8 @@ RTL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh", ".inc"}
 DEFAULT_DEFINES = ["SYNTHESIS"]
 _IMPORT_RE = re.compile(r"\bimport\s+([A-Za-z_]\w*)\s*::")
+_QUALIFIED_PKG_RE = re.compile(r"\b([A-Za-z_]\w*)\s*::")
+_NON_PACKAGE_SCOPES = frozenset({"std", "local", "super", "this", "uvm_pkg"})
 _PACKAGE_RE = re.compile(r"\bpackage\s+([A-Za-z_]\w*)\b")
 _SV_COMMENT_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)')
 
@@ -146,7 +148,11 @@ def _declared_packages(files: list[Path]) -> set[str]:
 def _imported_packages(files: list[Path]) -> set[str]:
     names = set()
     for path in files:
-        names.update(_IMPORT_RE.findall(_read_text(path)))
+        text = _read_text(path)
+        names.update(_IMPORT_RE.findall(text))
+        for scope in _QUALIFIED_PKG_RE.findall(text):
+            if scope not in _NON_PACKAGE_SCOPES:
+                names.add(scope)
     return names
 
 
@@ -250,9 +256,10 @@ def _sibling_package_files(mod_dir: Path, target_files: list[Path], already: lis
     for sibling in sorted(parent.iterdir(), key=lambda p: p.name.lower()):
         if not sibling.is_dir() or sibling.resolve() == mod_dir.resolve():
             continue
-        if not sibling.name.lower().endswith("_pkg"):
+        rtl_dir = sibling / "rtl"
+        if not rtl_dir.is_dir():
             continue
-        pkg_files = [p for p in _iter_rtl_files(sibling / "rtl") if p.stem.lower().endswith("_pkg")]
+        pkg_files = [p for p in _iter_rtl_files(rtl_dir) if p.stem.lower().endswith("_pkg")]
         if not pkg_files:
             continue
         declared = _declared_packages(pkg_files)

@@ -3027,6 +3027,77 @@ endmodule
             report,
         )
 
+    def test_sibling_package_inside_non_pkg_named_module_dir_auto_discovered(self):
+        sub = self.base / "sub_sib_pkg"
+        sub.mkdir()
+        (sub / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "subsystem", "name": "sub_sib_pkg"}),
+            encoding="utf-8",
+        )
+        host = sub / "sl_top"
+        (host / "rtl").mkdir(parents=True)
+        (host / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "module", "top": "sl_top", "part": "xc7a35t"}),
+            encoding="utf-8",
+        )
+        (host / "rtl" / "sl_pkg.sv").write_text(
+            "package sl_pkg;\n    localparam int W = 8;\nendpackage\n",
+            encoding="utf-8",
+        )
+        (host / "rtl" / "sl_top.sv").write_text(
+            "module sl_top(input logic i_a, output logic o_y);\n    assign o_y = i_a;\nendmodule\n",
+            encoding="utf-8",
+        )
+        user_mod = sub / "sl_worker"
+        (user_mod / "rtl").mkdir(parents=True)
+        (user_mod / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "module", "top": "sl_worker", "part": "xc7a35t"}),
+            encoding="utf-8",
+        )
+        (user_mod / "rtl" / "sl_worker.sv").write_text(
+            "module sl_worker import sl_pkg::*; (input logic [W-1:0] i_d, output logic [W-1:0] o_d);\n"
+            "    assign o_d = i_d;\nendmodule\n",
+            encoding="utf-8",
+        )
+        rc, report = run_semantic(self.base, user_mod, "--quick")
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["unresolved"], [], report["unresolved"])
+
+        # Qualified package reference (sl_pkg::W) without explicit `import sl_pkg::*;`
+        qual_mod = sub / "sl_qual"
+        (qual_mod / "rtl").mkdir(parents=True)
+        (qual_mod / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "module", "top": "sl_qual", "part": "xc7a35t"}),
+            encoding="utf-8",
+        )
+        (qual_mod / "rtl" / "sl_qual.sv").write_text(
+            "module sl_qual(input logic [sl_pkg::W-1:0] i_d, output logic [sl_pkg::W-1:0] o_d);\n"
+            "    assign o_d = i_d;\nendmodule\n",
+            encoding="utf-8",
+        )
+        rc_q, report_q = run_semantic(self.base, qual_mod, "--quick")
+        self.assertEqual(rc_q, 0, report_q)
+        self.assertEqual(report_q["unresolved"], [], report_q["unresolved"])
+
+        # UnknownModule referencing sibling module dir prints actionable deps hint
+        dep_mod = sub / "sl_caller"
+        (dep_mod / "rtl").mkdir(parents=True)
+        (dep_mod / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "module", "top": "sl_caller", "part": "xc7a35t"}),
+            encoding="utf-8",
+        )
+        (dep_mod / "rtl" / "sl_caller.sv").write_text(
+            "module sl_caller(input logic i_a, output logic o_y);\n"
+            "    sl_top u_top(.i_a(i_a), .o_y(o_y));\nendmodule\n",
+            encoding="utf-8",
+        )
+        rc_d, report_d = run_semantic(self.base, dep_mod, "--quick")
+        self.assertEqual(rc_d, 2, report_d)
+        self.assertTrue(
+            any("检测到同级模块目录 'sl_top'" in msg and "deps" in msg for msg in report_d["unresolved"]),
+            report_d["unresolved"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

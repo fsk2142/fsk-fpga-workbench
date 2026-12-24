@@ -611,6 +611,67 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
             self.assertEqual(p_verb.stdout.count("[habits:V20a]"), 2, p_verb.stdout)
             self.assertIn("声明中的赋值需核对类型", p_verb.stdout)
 
+    def test_board_xdc_mcp_and_async_group_and_methodology_timing18_29(self):
+        import workbench_doc as doc_mod
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sub = make_subsystem(root)
+            board = make_board(sub, "b_xdc_top_prj")
+            (board / "xdc" / "b_xdc_top.xdc").write_text(
+                "create_clock -period 10.0 [get_ports i_clk_a]\n"
+                "create_clock -period 8.0 [get_ports i_clk_b]\n"
+                "set_clock_groups -asynchronous -group [get_clocks i_clk_a] -group [get_clocks i_clk_b]\n"
+                "set_max_delay -datapath_only -from [get_clocks i_clk_a] -to [get_clocks i_clk_b] 8.0\n"
+                "set_multicycle_path -setup 2 -from [get_cells a] -to [get_cells b]\n",
+                encoding="utf-8",
+            )
+            report, _rc = doctor_json(board)
+            d4_errors = [i["message"] for i in report["issues"] if i["code"] == "D4" and i["severity"] == "ERROR"]
+            self.assertTrue(any("TIMING-24" in m for m in d4_errors), d4_errors)
+            self.assertTrue(any("TIMING-29" in m for m in d4_errors), d4_errors)
+
+            # Verify OOC blocking IDs include TIMING-29/31 (and NOT TIMING-18)
+            self.assertIn("TIMING-29", doc_mod._OOC_BLOCKING_IDS)
+            self.assertIn("TIMING-31", doc_mod._OOC_BLOCKING_IDS)
+            self.assertNotIn("TIMING-18", doc_mod._OOC_BLOCKING_IDS)
+
+            # Verify board release methodology audit catches TIMING-18 & TIMING-29 Warnings
+            rpt_dir = root / "rpts"
+            rpt_dir.mkdir()
+            (rpt_dir / "methodology_impl.rpt").write_text(
+                "+-----------+----------+-------------------------------------+---+\n"
+                "| TIMING-18 | Warning  | Missing input or output delay       | 2 |\n"
+                "| TIMING-29 | Warning  | Invalid multicycle path             | 1 |\n"
+                "+-----------+----------+-------------------------------------+---+\n",
+                encoding="utf-8",
+            )
+            (rpt_dir / "cdc_impl.rpt").write_text("| Unsafe | 0 |\n| Unknown | 0 |\n", encoding="utf-8")
+            (rpt_dir / "bus_skew_impl.rpt").write_text("Failing Endpoints: 0\n", encoding="utf-8")
+            (rpt_dir / "io_impl.xml").write_text('<report><io><port name="led"/></io></report>', encoding="utf-8")
+            (rpt_dir / "debug_audit_impl.rpt").write_text(
+                "DEBUG_CORES=0\nMARK_DEBUG_NETS=0\nVIO_ILA_CELLS=0\n", encoding="utf-8"
+            )
+            audit = doc_mod.evaluate_release_audit(rpt_dir)
+            self.assertEqual(audit["verdict"], "FAIL", audit)
+            self.assertTrue(any("TIMING-18" in f and "TIMING-29" in f for f in audit["failures"]), audit["failures"])
+
+            # Verify structured MCP pairing catches path-A setup paired only with path-B hold + mismatched -start/-end
+            mod_mcp = make_module(sub, "m_mcp_pair")
+            (mod_mcp / "synth" / "m_mcp_pair.xdc").write_text(
+                "create_clock -period 8.0 [get_ports i_clk]\n"
+                "set_multicycle_path -setup 2 -from [get_cells path_a] -to [get_cells dst_a]\n"
+                "set_multicycle_path -hold 1 -from [get_cells path_b] -to [get_cells dst_b]\n"
+                "set_multicycle_path -setup -start 2 -from [get_cells path_c] -to [get_cells dst_c]\n"
+                "set_multicycle_path -hold -end 1 -from [get_cells path_c] -to [get_cells dst_c]\n",
+                encoding="utf-8",
+            )
+            rep_mcp, _ = doctor_json(mod_mcp)
+            d4_errs = [i["message"] for i in rep_mcp["issues"] if i["code"] == "D4" and i["severity"] == "ERROR"]
+            d4_warns = [i["message"] for i in rep_mcp["issues"] if i["code"] == "D4" and i["severity"] == "WARN"]
+            self.assertTrue(any("path_a" in m and "TIMING-29" in m for m in d4_errs), d4_errs)
+            self.assertTrue(any("path_c" in m and "TIMING-29" in m for m in d4_warns), d4_warns)
+
 
 class DownstreamSkillLinkTests(unittest.TestCase):
     def test_downstream_three_skill_reference_links_exist(self):

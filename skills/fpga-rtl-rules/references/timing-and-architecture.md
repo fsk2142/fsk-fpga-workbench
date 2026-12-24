@@ -4,15 +4,15 @@
 
 ## 1. 频率与逻辑级数预算（以实测标定为准）
 
-AMD 官方 UG949（UltraFast Design Methodology）给出两类必须牢记的硬参考：
+结合 AMD 官方 UG949（UltraFast Design Methodology）与 UG1292（v1.0, 2025-11，UltraFast 时序收敛快捷参考指南），逻辑级数治理遵循“路径特征优先、实测反标定”原则：
 
-1. **7 系列高扇出检查点（UG949 Table 1）**：1–125 MHz（Fanout > 5000）同步路径 `< 13` 级；125–250 MHz（Fanout > 200）`< 6` 级；`> 250 MHz` 需深度流水与精细寄存器复制。
-2. **逻辑 vs 布线延迟主因判别（UG949）**：
+1. **7 系列高扇出历史参考点（UG949 v2019.2 Table 1，仅作 7 系列启发基线）**：1–125 MHz（Fanout > 5000）同步路径 `< 13` 级；125–250 MHz（Fanout > 200）`< 6` 级；`> 250 MHz` 需深度流水与精细寄存器复制。UltraScale+/Versal 不套用该 7 系列旧表，直接以 `report_design_analysis` 路径延迟占比与实测松弛为准。
+2. **逻辑 vs 布线延迟主因判别（UG949 / UG1292 2025）**：
    - **7 系列**：Cell 延迟 `> 25%` 重点砍组合逻辑级数；Net 延迟 `> 75%` 重点排查高扇出与拥塞。
-   - **UltraScale / UltraScale+**：Cell 延迟 `> 50%` 重点砍组合逻辑级数；Net 延迟 `> 50%` 重点排查高扇出、控制集与拥塞。
+   - **UltraScale / UltraScale+ / Versal**：Cell 延迟 `> 50%` 重点砍组合逻辑级数；Net 延迟 `> 50%` 重点排查高扇出、控制集与拥塞。
 3. **OOC 综合态与最终 P&R 口径分离**：
    - OOC 综合阶段的线延迟仅为估算，进入顶层布局布线后往往恶化 **15%–25%**；不可只看“综合 WNS 勉强为正”就放行。
-   - 推荐编码前按器件族与目标频率先定单拍组合预算（例如 UltraScale+ `-2` 在 `200 MHz` 下单拍建议控在 `≤ 8–10` 级、超 `12` 级即需预警重构；7 系列 `-2` 在 `125 MHz` 下建议 `≤ 8–10` 级、`200 MHz` 下 `≤ 5–6` 级），**并以本机 Vivado OOC `timing_summary.rpt` + `rda_logic_levels.json` 实测数据反标定为准**。
+   - 团队编码前经验预算（**非 AMD 官方硬限**）：例如 UltraScale+ `-2` 在 `200 MHz` 下单拍建议控在 `≤ 8–10` 级、超 `12` 级即需预警重构；7 系列 `-2` 在 `125 MHz` 下建议 `≤ 8–10` 级、`200 MHz` 下 `≤ 5–6` 级，**并以本机 Vivado OOC `timing_summary.rpt` + `rda_logic_levels.json` 实测数据反标定为准**。
 
 ## 2. 六大“逻辑级数爆炸”反模式与零延迟重构范式
 
@@ -69,7 +69,12 @@ AMD 官方 UG949（UltraFast Design Methodology）给出两类必须牢记的硬
 
 ### 3.4 关键硬防错补充口径（已纠偏要点）
 
-- **寄存器分类复位策略**：控制/状态/有效位必须显式复位；纯数据打拍流水优先不复位（降低控制集与复位扇出，且必须由 `valid` 门控并验证无 X 外泄）；需要热复位清零的寄存器禁止仅靠声明初始化 `logic x = 0;` 替代复位（`V20a`）。
+- **寄存器分类复位策略与 AMD 2025/2026 清单（RST-1..4 / MEM-1..3 / DSP-2/4）**：
+  - 控制/状态/有效位必须显式复位；纯数据打拍流水优先不复位（降低控制集与复位扇出，且必须由 `valid` 门控并验证无 X 外泄）；需要热复位清零的寄存器禁止仅靠声明初始化 `logic x = 0;` 替代复位（`V20a`）。
+  - **RST-1/2/4**：同一流水线/模块对同一复位信号禁止混用同步复位与异步复位（`V35a`）；同一触发器禁止同时挂多个异步置位与复位事件（`V35b`）；复位分支必须优先于业务使能（`V24`，防 enable-before-reset）。
+  - **MEM-1/2/3**：大容量存储优先同步读并开启输出流水寄存器（`DOA_REG`/`DOB_REG`/`NBPIPE`），严禁对 RAM 本体阵列或首级输出寄存器加复位分支（防推断退化与控制集爆炸）。
+  - **DSP-2/3/4**：DSP 内部全链流水（`AREG/BREG/MREG/PREG`）必须统一复位类型（7S/US+ 仅同步复位，Versal 禁止混用同/异步）；宽窄乘加与模式匹配比较（Pattern Detect）按目标器件明确 `(* use_dsp = "yes" / "no" *)` 避免意外耗尽或错失 DSP。
+  - **FSM-2/3 与 SRL 选型**：高速控制 FSM 优先采用显式位宽枚举并按规模选型编码（中小型高速 FSM 倾向 one-hot，超宽状态空间用 binary/gray），关键安全态配 `(* fsm_safe_state = "default_state" *)`；SRL 选型区分三档：跨 SLR/需 Retiming 用 `(* shreg_extract = "no" *)` 或 `(* srl_style = "register" *)`，普通 `>=4` 拍高速延迟线用 `(* srl_style = "srl_reg" *)` 保留末级 FF。
 - **定宽与符号安全（IEEE 1800）**：避免裸十进制常量（如 `+ 1`）混入窄无符号运算；注意 `W'(1)` 中字面量 `1` 为 `int`（`bit signed`），与 `logic [W-1:0]` 混算会触发有符号/无符号类型告警，无符号定宽递增优先写 `W'(1'b1)` 或 `{{(W-1){1'b0}}, 1'b1}`；对 `signed` 信号做位切片或拼接会退化为无符号，保持符号语义须显式包裹 `$signed(...)`。
 - **异步 FIFO `prog_full` 阈值完整公式**：须同时扣除上游流水拍数、反压打拍、**跨时钟域读指针同步延迟（`PTR_SYNC`，通常 2–3 拍）**与 FIFO 输出寄存延迟：`PROG_FULL_TH <= DEPTH - UPSTREAM_PIPE - READY_PIPE - PTR_SYNC - FIFO_OUT_REG - 1`。
 - **多比特 CDC 与 XDC 约束优先级**：`set_clock_groups -asynchronous` 优先级最高，会静默覆盖同钟对上的 `set_max_delay -datapath_only`（触发 `TIMING-24`）。含多比特偏斜约束（格雷码/异步握手）的时钟对须使用路径级 `set_false_path` + `set_max_delay -datapath_only <min(T_src, T_dst)>`（XPM CDC 已自带 scoped XDC 时无需重复加约束）。

@@ -140,13 +140,13 @@ class TemplateRulesTests(unittest.TestCase):
             base.replace(
                 '                logic   [DATA_W-1:0]                                data_d;',
                 '// WAIVE[V20a]: 上电复位扇出初值\n'
-                '                logic                                               rst_a_r = 1\'b1;\n'
-                '                logic                                               rst_b_r = 1\'b1;\n\n'
+                '                logic                                               rst_a = 1\'b1;\n'
+                '                logic                                               rst_b = 1\'b1;\n\n'
                 '                logic   [DATA_W-1:0]                                data_d;',
             )
             .replace(
                 '        data_d <= \'0;',
-                '        rst_a_r <= 1\'b0;\n        rst_b_r <= 1\'b0;\n        data_d <= \'0;',
+                '        rst_a <= 1\'b0;\n        rst_b <= 1\'b0;\n        data_d <= \'0;',
             )
             .replace(
                 'always_ff @( posedge i_clk ) begin',
@@ -222,7 +222,7 @@ class TemplateRulesTests(unittest.TestCase):
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
         self.assertEqual(len(CORE_RULES), 55)
-        self.assertEqual(len(HABITS_RULES), 37)
+        self.assertEqual(len(HABITS_RULES), 41)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
@@ -365,8 +365,8 @@ class TemplateRulesTests(unittest.TestCase):
                 base.replace(
                     '                logic   [DATA_W-1:0]                                data_d;',
                     '// REG: 保留两路同步复位寄存。\n'
-                    '                logic   [DATA_W-1:0]                                rst_a_r;\n'
-                    '                logic   [DATA_W-1:0]                                rst_b_r;\n'
+                    '                logic   [DATA_W-1:0]                                rst_a;\n'
+                    '                logic   [DATA_W-1:0]                                rst_b;\n'
                     '                logic   [DATA_W-1:0]                                data_d;',
                 )
                 .replace(
@@ -375,8 +375,8 @@ class TemplateRulesTests(unittest.TestCase):
                     '// RST: 同步寄存外部复位，降低下游扇出。\n'
                     '// WAIVE[V9]: 同源复位扇出寄存\n'
                     'always_ff @( posedge i_clk ) begin\n'
-                    '    rst_a_r <= \'0;\n'
-                    '    rst_b_r <= \'0;\n'
+                    '    rst_a <= \'0;\n'
+                    '    rst_b <= \'0;\n'
                     'end\n\n'
                     '//==================================================================================//\n'
                     '//    Functions Module                                                              //',

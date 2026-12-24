@@ -18,8 +18,23 @@ DIRECTION = re.compile(r"(input|output|inout|ref)\b")
 IDENTIFIER = re.compile(r"[A-Za-z_][\w$]*")
 PORT_NAME = re.compile(r"(?<![\w$])[A-Za-z_][\w$]*\s*$")
 MODULE_TYPE = re.compile(r"[ \t]*(\w+)")
-EXTERNAL_MODULES = {"BUFG", "IDDR", "IDELAYCTRL", "IDELAYE2", "ODDR", "ODELAYE2",
-                    "xpm_cdc_single", "xpm_fifo_async", "xpm_fifo_axis"}
+EXTERNAL_MODULES = frozenset({
+    "BUFG", "BUFGCE", "BUFGCE_DIV", "BUFGMUX", "BUFGCTRL", "BUFR", "BUFIO",
+    "IBUF", "OBUF", "IOBUF", "IBUFDS", "OBUFDS", "IOBUFDS",
+    "IDDR", "ODDR", "IDDRE1", "ODDRE1",
+    "IDELAYCTRL", "IDELAYE2", "IDELAYE3", "ODELAYE2", "ODELAYE3",
+    "ISERDESE2", "ISERDESE3", "OSERDESE2", "OSERDESE3",
+    "MMCME2_ADV", "MMCME2_BASE", "MMCME4_ADV", "PLLE2_ADV", "PLLE4_ADV",
+    "DSP48E1", "DSP48E2", "DSP58",
+    "STARTUPE2", "STARTUPE3", "FDCE", "FDPE", "FDRE", "FDSE", "SRL16E", "SRLC32E",
+    "RAMB18E1", "RAMB36E1", "RAMB18E2", "RAMB36E2", "URAM288",
+})
+VENDOR_PREFIXES = ("xpm_", "ila_", "vio_")
+
+
+def is_known_vendor_primitive(module_name: str) -> bool:
+    """识别 AMD/Xilinx UNISIM 原语、XPM 宏及 Vivado 调试核（ila_*/vio_*）。"""
+    return module_name in EXTERNAL_MODULES or module_name.lower().startswith(VENDOR_PREFIXES)
 
 
 def required_inputs(entries):
@@ -99,8 +114,8 @@ def check(source):
                     continue
             if module not in reported:
                 reported.add(module)
-                if module not in index and module in EXTERNAL_MODULES:
-                    reason = f"{module} 是已识别的外部原语或宏，当前扫描未核验其输入签名。"
+                if module not in index and is_known_vendor_primitive(module):
+                    reason = f"{module} 是已识别的外部原语、XPM 宏或调试核，当前扫描未核验其输入签名。"
                     status = "info"
                 else:
                     reason = f"无法绑定 {module} 的唯一 ANSI 端口签名，必接输入未核验。"

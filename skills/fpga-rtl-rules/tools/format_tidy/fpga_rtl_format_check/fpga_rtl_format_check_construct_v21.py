@@ -5,6 +5,7 @@ import re
 from fpga_rtl_format_common import Finding, run
 from fpga_rtl_format_common.layout import ansi_port_lists, instances, read_list
 from fpga_rtl_format_common.ports import named_port_tables
+from fpga_rtl_format_check_other_o02 import is_known_vendor_primitive
 
 
 RULE_ID = "V21"
@@ -185,11 +186,39 @@ def check(source):
                     yield Finding(start_expr, end_expr, f"{qualified} 符合已登记的厂商常量复制模板。",
                                   "info", None)
                 elif port.name not in parameterized_ports.get(module_type, ()):
-                    yield Finding(start_expr, end_expr, f"{qualified} 的端口宽度资料未确认，不能将复制连接判作合规。",
-                                  "unresolved", None)
+                    if is_known_vendor_primitive(module_type):
+                        yield Finding(
+                            start_expr,
+                            end_expr,
+                            f"{qualified} 属于已知厂商原语/XPM/调试核连接，已记为 info 供按需核对。",
+                            "info",
+                            None,
+                        )
+                    else:
+                        yield Finding(
+                            start_expr,
+                            end_expr,
+                            f"{qualified} 的端口宽度资料未确认，不能将复制连接判作合规。",
+                            "unresolved",
+                            None,
+                        )
             else:
-                yield Finding(start_expr, end_expr, f"{qualified} 的连接表达式需核对适用范围。",
-                              "review", None)
+                if is_known_vendor_primitive(module_type):
+                    yield Finding(
+                        start_expr,
+                        end_expr,
+                        f"{qualified} 属于已知厂商原语/XPM/调试核连接，已记为 info 供按需核对。",
+                        "info",
+                        None,
+                    )
+                else:
+                    yield Finding(
+                        start_expr,
+                        end_expr,
+                        f"{qualified} 的连接表达式需核对适用范围。",
+                        "review",
+                        None,
+                    )
 
 
 if __name__ == "__main__":

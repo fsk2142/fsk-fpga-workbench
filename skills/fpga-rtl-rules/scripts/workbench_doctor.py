@@ -493,6 +493,98 @@ def _audit_whole_clock_false_path(line: str, rel_xdc: str, issues):
         )
 
 
+def _extract_xdc_path_key(tokens: list[str]) -> tuple[str, str, str]:
+    """提取 XDC 路径约束的 (-from, -to, -through) 归一化键，用于配对校验。"""
+    from_parts, to_parts, through_parts = [], [], []
+    idx = 1
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx].strip()
+        if tok in ("-from", "-rise_from", "-fall_from") and idx + 1 < n:
+            from_parts.append(_normalize_xdc_expr(tokens[idx + 1]))
+            idx += 2
+            continue
+        if tok in ("-to", "-rise_to", "-fall_to") and idx + 1 < n:
+            to_parts.append(_normalize_xdc_expr(tokens[idx + 1]))
+            idx += 2
+            continue
+        if tok in ("-through", "-rise_through", "-fall_through") and idx + 1 < n:
+            through_parts.append(_normalize_xdc_expr(tokens[idx + 1]))
+            idx += 2
+            continue
+        idx += 1
+    return (
+        "|".join(sorted(from_parts)),
+        "|".join(sorted(to_parts)),
+        "|".join(sorted(through_parts)),
+    )
+
+
+def _extract_mcp_multiplier(tokens: list[str]) -> int | None:
+    idx = 1
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx].strip()
+        if tok in ("-from", "-rise_from", "-fall_from", "-to", "-rise_to", "-fall_to",
+                   "-through", "-rise_through", "-fall_through", "-comment"):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        if re.fullmatch(r"\d+", tok):
+            return int(tok)
+        idx += 1
+    return None
+
+
+def _audit_xdc_multicycle_paths(active: str, rel_xdc: str, scope_label: str, issues):
+    """按 (-from, -to, -through) 路径键逐条校验 set_multicycle_path -setup/-hold 配对及 -start/-end 一致性。"""
+    groups = {}
+    for line in active.splitlines():
+        tokens = _split_tcl_tokens(line)
+        if not tokens or tokens[0] != "set_multicycle_path":
+            continue
+        key = _extract_xdc_path_key(tokens)
+        is_hold = "-hold" in tokens[1:]
+        is_setup = "-setup" in tokens[1:] or not is_hold
+        ref = "start" if "-start" in tokens[1:] else ("end" if "-end" in tokens[1:] else "default")
+        mult = _extract_mcp_multiplier(tokens)
+        entry = groups.setdefault(key, {"setups": [], "holds": []})
+        if is_hold:
+            entry["holds"].append((ref, mult))
+        if is_setup:
+            entry["setups"].append((ref, mult))
+
+    for key, entry in groups.items():
+        need_hold = [item for item in entry["setups"] if item[1] is None or item[1] > 1]
+        if not need_hold:
+            continue
+        path_desc = "/".join(p for p in key if p) or "未限定路径"
+        if not entry["holds"]:
+            _add_issue(
+                issues,
+                "D4",
+                "ERROR",
+                rel_xdc,
+                f"{scope_label} XDC 对路径（{path_desc}）设置了 set_multicycle_path -setup 但缺少同路径配对 -hold（TIMING-29），"
+                "会导致保持沿右移并引发布线拥塞。",
+            )
+            continue
+        hold_refs = {ref for ref, _ in entry["holds"]}
+        for setup_ref, _ in need_hold:
+            if setup_ref != "default" and setup_ref not in hold_refs:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "WARN",
+                    rel_xdc,
+                    f"{scope_label} XDC 对路径（{path_desc}）的 set_multicycle_path -setup (-{setup_ref}) "
+                    "与 -hold 参考沿（-start/-end）不一致（TIMING-29），请结合 report_methodology 核对。",
+                )
+                break
+
+
 def _check_board_xdc_audit(board_dir: Path, root: Path, issues):
     xdc_dir = board_dir / "xdc"
     if not xdc_dir.is_dir():
@@ -507,6 +599,28 @@ def _check_board_xdc_audit(board_dir: Path, root: Path, issues):
         except OSError:
             continue
         rel_xdc = xdc_path.relative_to(root).as_posix()
+        has_async_groups = bool(re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", active))
+        has_max_delay_dp = bool(re.search(r"\bset_max_delay\b[^\n]*-datapath_only\b", active))
+        has_false_path = bool(re.search(r"\bset_false_path\b", active))
+        if has_async_groups and has_max_delay_dp:
+            _add_issue(
+                issues,
+                "D4",
+                "ERROR",
+                rel_xdc,
+                "板级 XDC 同时包含 set_clock_groups -asynchronous 与 set_max_delay -datapath_only，"
+                "前者优先级最高会静默覆盖多比特 CDC 偏斜上限（TIMING-24），请拆分为路径级 set_false_path 或核查 report_exceptions -ignored。",
+            )
+        elif has_false_path and has_max_delay_dp:
+            _add_issue(
+                issues,
+                "D4",
+                "INFO",
+                rel_xdc,
+                "板级 XDC 同时包含 set_false_path 与 set_max_delay -datapath_only，"
+                "请通过 report_exceptions -ignored 核实不存在同路径覆写（TIMING-24）。",
+            )
+        _audit_xdc_multicycle_paths(active, rel_xdc, "板级", issues)
         delay_groups = {}
         for line in active.splitlines():
             tokens = _split_tcl_tokens(line)
@@ -766,16 +880,7 @@ def _check_module(mod_dir: Path, root: Path, issues, rtl_index: dict, dfv_sink=N
                             "XPM 内部 Scoped XDC 的 set_max_delay -datapath_only 会被最高优先级静默覆盖（TIMING-24），"
                             "请改用路径级 set_false_path 隔离其余单比特异步路径。",
                         )
-                has_mcp_setup = bool(re.search(r"\bset_multicycle_path\b[^\n]*-setup\b", xdc_active))
-                has_mcp_hold = bool(re.search(r"\bset_multicycle_path\b[^\n]*-hold\b", xdc_active))
-                if has_mcp_setup and not has_mcp_hold:
-                    _add_issue(
-                        issues,
-                        "D4",
-                        "ERROR",
-                        rel_xdc,
-                        "模块 XDC 包含 set_multicycle_path -setup 但缺少配对 -hold，会导致保持沿右移并引发布线拥塞。",
-                    )
+                _audit_xdc_multicycle_paths(xdc_active, rel_xdc, "模块", issues)
                 clocks = manifest.get("clocks") or {}
                 if isinstance(clocks, dict) and clocks:
                     for line in xdc_active.splitlines():

@@ -7,6 +7,8 @@ from fpga_rtl_format_common import (
     COMMENT_TAGS,
     COMMENT_TAG_RE,
     INLINE_WAIVER,
+    RULE_GROUPS,
+    normalize_rule_id,
     run,
 )
 from fpga_rtl_format_common.layout import SUBTITLE, standalone_comments
@@ -20,12 +22,42 @@ COVERAGE = "partial"
 # 故意放宽冒号前空格：让 // DATA : x 这类格式错也能先被识别为「标签」，
 # 再由 COMMENT_TAG_RE 精确匹配并报格式错。不要收紧这里。
 UPPER_TAG_RE = re.compile(r"^//[ \t]*([A-Z][A-Z_]{1,15})(?:[ \t]*\[[^\]]*\])?[ \t]*([:：])")
+RETIRED_WAIVE_GROUPS = {
+    **RULE_GROUPS,
+    "M06": ("M06a", "M06b"),
+    "M17": ("M17a", "M17b"),
+    "M19": ("M19a", "M19b", "M19c"),
+    "M23": ("M23a", "M23b", "M23c"),
+    "M27": ("M27a", "M27b"),
+    "M29": ("M29a", "M29b"),
+}
 
 
 def check(source):
-    """检查独立行注释的 17 个官方缩写标签词表、英文冒号单空格格式及 WAIVE 格式。"""
+    """检查独立行注释的 17 个官方缩写标签词表、英文冒号单空格格式、WAIVE 格式及退役父编号豁免。"""
+    reported_rows = set()
+    for match in source.comments:
+        raw = match[0]
+        if not raw.startswith("//"):
+            continue
+        waive_m = INLINE_WAIVER.match(raw)
+        if not waive_m:
+            continue
+        row = source.point(match.start())["line"] - 1
+        for tok in waive_m.group(1).split(","):
+            rid = normalize_rule_id(tok)
+            if rid in RETIRED_WAIVE_GROUPS and row not in reported_rows:
+                reported_rows.add(row)
+                subs = ", ".join(RETIRED_WAIVE_GROUPS[rid])
+                first_sub = RETIRED_WAIVE_GROUPS[rid][0]
+                yield source.line(
+                    row,
+                    f"旧父规则 ID '{rid}' 已拆分为原子子规则（{subs}），行内豁免不会自动展开；"
+                    f"请改写具体原子子规则 ID（如 // WAIVE[{first_sub}]: <具体理由>）。",
+                )
+
     for i, text, match in standalone_comments(source):
-        if match.start() < source.header_limit:
+        if i in reported_rows or match.start() < source.header_limit:
             continue
         if text.startswith("//====") or text.startswith("//----") or SUBTITLE.fullmatch(text):
             continue

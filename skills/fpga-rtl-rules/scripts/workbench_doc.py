@@ -110,9 +110,13 @@ def parse_drc_report(path: Path):
 
 
 _OOC_BLOCKING_IDS = frozenset({
-    "LUTLP-1", "TIMING-14", "TIMING-17", "TIMING-20", "TIMING-23", "TIMING-24", "TIMING-27", "TIMING-47",
+    "LUTLP-1", "TIMING-14", "TIMING-17", "TIMING-20", "TIMING-23", "TIMING-24", "TIMING-27",
+    "TIMING-29", "TIMING-31", "TIMING-47",
     "CDC-1", "CDC-4", "CDC-7", "CDC-10", "CDC-11", "CDC-12", "CDC-13",
     "REQP-1839", "REQP-1840",
+})
+_BOARD_METHODOLOGY_BLOCKING_IDS = frozenset({
+    "TIMING-18", "TIMING-24", "TIMING-29", "TIMING-31", "TIMING-47",
 })
 _OOC_ADVISORY_IDS = frozenset({
     "CDC-6", "SYNTH-6", "SYNTH-11", "SYNTH-12", "SYNTH-13",
@@ -267,11 +271,12 @@ def parse_ooc_audit_findings(reports_dir: Path, log_path: Path | None) -> dict:
 
 
 def parse_methodology_report(path: Path):
-    """Parse methodology_impl.rpt severity counts (Error / Critical Warning / Warning)."""
+    """Parse methodology_impl.rpt severity counts and board blocking TIMING rule IDs."""
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     counts = {"error": 0, "critical": 0, "warning": 0}
+    blocking_hits = {}
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped.startswith("|"):
@@ -301,7 +306,15 @@ def parse_methodology_report(path: Path):
         if num is None:
             continue
         counts[severity] += num
-    return {"error": counts["error"], "critical": counts["critical"], "warning": counts["warning"]}
+        rule_id = cells[0].upper()
+        if rule_id in _BOARD_METHODOLOGY_BLOCKING_IDS and num > 0:
+            blocking_hits[rule_id] = blocking_hits.get(rule_id, 0) + num
+    return {
+        "error": counts["error"],
+        "critical": counts["critical"],
+        "warning": counts["warning"],
+        "blocking_hits": blocking_hits,
+    }
 
 
 _CDC_COLUMN_LABELS = ("endpoints", "safe", "unsafe", "unknown")
@@ -526,15 +539,22 @@ def evaluate_release_audit(reports_dir: Path) -> dict:
         failures.append("缺少必需发布报告 methodology_impl.rpt")
         checks.append({"name": "methodology", "verdict": "FAIL", "detail": "missing"})
     else:
-        ok = methodology["error"] == 0 and methodology["critical"] == 0
-        if not ok:
+        blocking_hits = methodology.get("blocking_hits") or {}
+        ok = methodology["error"] == 0 and methodology["critical"] == 0 and not blocking_hits
+        if methodology["error"] > 0 or methodology["critical"] > 0:
             failures.append(
                 f"methodology_impl.rpt 存在 Error={methodology['error']} / Critical Warning={methodology['critical']}"
             )
+        if blocking_hits:
+            hit_str = ", ".join(f"{k}={v}" for k, v in sorted(blocking_hits.items()))
+            failures.append(f"methodology_impl.rpt 命中板级阻断时序规则：{hit_str}")
+        detail = f"Error={methodology['error']} Critical={methodology['critical']} Warning={methodology['warning']}"
+        if blocking_hits:
+            detail += " Blocking=" + ",".join(f"{k}:{v}" for k, v in sorted(blocking_hits.items()))
         checks.append({
             "name": "methodology",
             "verdict": "PASS" if ok else "FAIL",
-            "detail": f"Error={methodology['error']} Critical={methodology['critical']} Warning={methodology['warning']}",
+            "detail": detail,
         })
 
     cdc_path = reports_dir / "cdc_impl.rpt"

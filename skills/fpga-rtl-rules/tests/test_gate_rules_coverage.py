@@ -51,9 +51,9 @@ class GateRuleCoverageTests(unittest.TestCase):
         return inspect(src, self.rules[rule_id])
 
     def test_rule_registry_counts_and_group_expansion(self):
-        self.assertEqual(len(self.rules), 137)
+        self.assertEqual(len(self.rules), 141)
         self.assertEqual(len(CORE_RULES), 55)
-        self.assertEqual(len(HABITS_RULES), 37)
+        self.assertEqual(len(HABITS_RULES), 41)
         for parent, children in RULE_GROUPS.items():
             self.assertNotIn(parent, self.rules)
             self.assertEqual(tuple(expand_rule_ids([parent])), children)
@@ -253,6 +253,206 @@ class GateRuleCoverageTests(unittest.TestCase):
                 top_rec = next(f for f in rep["files"] if f["path"].endswith("top_m.sv"))
                 o02 = next(r for r in top_rec["rules"] if r["rule_id"] == "O02")
                 self.assertTrue(o02["findings"], o02)
+
+    def test_v28_strict_interval_guards_and_v24_enable_before_reset_and_v26b_retired_waiver(self):
+        # 1) V28 accepts stricter integer-interval guards (>2, >=3, <=2, <3, ==1) while still catching fake guards
+        v28_good = [
+            "localparam int W = (MDC_HALF > 2) ? $clog2(MDC_HALF) : 1;",
+            "localparam int W = (PHY_RST_CYC >= 3) ? $clog2(PHY_RST_CYC) : 1;",
+            "localparam int W = (3 <= DEPTH) ? $clog2(DEPTH) : 1;",
+            "localparam int W = (DEPTH <= 2) ? 1 : $clog2(DEPTH);",
+            "localparam int W = (DEPTH < 3) ? 1 : $clog2(DEPTH);",
+            "localparam int W = (DEPTH == 0 || DEPTH == 1) ? 1 : $clog2(DEPTH);",
+        ]
+        for decl in v28_good:
+            with self.subTest(v28_good=decl):
+                res = self._inspect("V28", HDR + f"module demo;\n    {decl}\nendmodule\n")
+                self.assertEqual(res["findings"], [], decl)
+
+        v28_bad = [
+            "localparam int W = (DEPTH >= 1) ? $clog2(DEPTH) : 1;",
+            "localparam int W = (DEPTH > 0) ? $clog2(DEPTH) : 1;",
+            "localparam int W = (DEPTH < 2) ? $clog2(DEPTH) : 1;",
+            "localparam int W = (DEPTH <= 0) ? 1 : $clog2(DEPTH);",
+            "localparam int W = (DEPTH == 2) ? 1 : $clog2(DEPTH);",
+        ]
+        for decl in v28_bad:
+            with self.subTest(v28_bad=decl):
+                res = self._inspect("V28", HDR + f"module demo;\n    {decl}\nendmodule\n")
+                self.assertTrue(res["findings"], decl)
+
+        # 2) V24 flags enable-before-reset (AMD RST-2) but skips hard-reset-then-soft-reset and protocol events
+        v24_bad = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (i_en) begin\n"
+            "        q <= i_d;\n"
+            "    end else if (i_rst) begin\n"
+            "        q <= 1'b0;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertTrue(self._inspect("V24", v24_bad)["findings"])
+
+        v24_ok = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk or negedge i_rst_n ) begin\n"
+            "    if (!i_rst_n) begin\n"
+            "        q <= 1'b0;\n"
+            "    end else if (i_soft_rst) begin\n"
+            "        q <= 1'b0;\n"
+            "    end else if (ev_rx_rst) begin\n"
+            "        q <= 1'b0;\n"
+            "    end else if (i_en) begin\n"
+            "        q <= i_d;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V24", v24_ok)["findings"], [])
+
+        # 3) V26b flags retired parent-ID waivers with atomic migration guidance
+        for parent, expected_sub in (("V30", "V30a"), ("V32", "V32a"), ("M19", "M19a")):
+            with self.subTest(retired_waive=parent):
+                code = HDR + f"module demo;\n// WAIVE[{parent}]: 旧父编号豁免\nassign y = a;\nendmodule\n"
+                res = self._inspect("V26b", code)
+                self.assertEqual(len(res["findings"]), 1, res)
+                self.assertIn(expected_sub, res["findings"][0]["reason"])
+
+    def test_v22b_v22c_fsk_delay_suffix_semantics(self):
+        # V22b bad cases (non-delay registers misusing _r)
+        v22b_bad = [
+            ("counter", "logic [7:0] cnt_r;\nalways_ff @( posedge i_clk ) begin\n    cnt_r <= cnt_r + 8'd1;\nend\n"),
+            ("next_state", "logic [7:0] wr_bin_r;\nalways_ff @( posedge i_clk ) begin\n    wr_bin_r <= wr_bin_next;\nend\n"),
+            ("enum_const", "logic [1:0] st_r;\nalways_ff @( posedge i_clk ) begin\n    if (!i_rst_n) st_r <= ST_IDLE;\n    else st_r <= ST_RUN;\nend\n"),
+            ("flag_const", "logic err_r;\nalways_ff @( posedge i_clk ) begin\n    if (!i_rst_n) err_r <= 1'b0;\n    else if (bad) err_r <= 1'b1;\nend\n"),
+            ("mem_read", "logic [7:0] head_byte_r;\nalways_ff @( posedge i_clk ) begin\n    head_byte_r <= mem[rd_addr];\nend\n"),
+            ("comb_assign", "logic x_r;\nassign x_r = a & b;\n"),
+            ("multibit_copy", "logic [31:0] high_10us_r;\nalways_ff @( posedge i_clk ) begin\n    high_10us_r <= div_wb_val;\nend\n"),
+        ]
+        for label, body in v22b_bad:
+            with self.subTest(v22b_bad=label):
+                res = self._inspect("V22b", HDR + f"module demo;\n{body}endmodule\n")
+                self.assertTrue(res["findings"], f"V22b missed {label}: {res}")
+                self.assertEqual(res["findings"][0]["warning_level"], "serious", res)
+
+        # V22b good cases (true 1-bit control delay & shift registers)
+        v22b_good = [
+            ("ctrl_1ff", "logic req_r;\nalways_ff @( posedge i_clk ) begin\n    if (!i_rst_n) req_r <= 1'b0;\n    else req_r <= i_req;\nend\n"),
+            ("proto_valid", "logic valid_r;\nalways_ff @( posedge i_clk ) begin\n    valid_r <= s_axis_tvalid;\nend\n"),
+            ("ctrl_2ff", "logic req_rr;\nalways_ff @( posedge i_clk ) begin\n    req_rr <= req_r;\nend\n"),
+            ("shift_concat", "logic [2:0] req_r;\nalways_ff @( posedge i_clk ) begin\n    if (!i_rst_n) req_r <= '0;\n    else req_r <= {req_r[1:0], i_req};\nend\n"),
+            ("shift_elem", "logic [1:0] req_r;\nalways_ff @( posedge i_clk ) begin\n    req_r[0] <= i_req;\n    req_r[1] <= req_r[0];\nend\n"),
+        ]
+        for label, body in v22b_good:
+            with self.subTest(v22b_good=label):
+                res = self._inspect("V22b", HDR + f"module demo;\n{body}endmodule\n")
+                self.assertEqual(res["findings"], [], f"V22b false positive on {label}: {res}")
+
+        # V22c bad vs good cases
+        v22c_bad = HDR + (
+            "module demo;\n"
+            "logic [7:0] cnt_d;\n"
+            "logic [7:0] mem_d;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    cnt_d <= cnt_d + 8'd1;\n"
+            "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    mem_d <= mem[addr];\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_c_bad = self._inspect("V22c", v22c_bad)
+        self.assertEqual(len(res_c_bad["findings"]), 2, res_c_bad)
+
+        v22c_good = HDR + (
+            "module demo;\n"
+            "logic [31:0] data_d;\n"
+            "logic [31:0] s_aw_addr_d;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (!i_rst_n) data_d <= '0;\n"
+            "    else if (i_en) data_d <= i_data;\n"
+            "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    s_aw_addr_d <= s_axi_awaddr;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V22c", v22c_good)["findings"], [])
+
+    def test_v32a_comb_invert_and_v35a_v35b_reset_rules_and_vendor_noise_downgrade(self):
+        # V32a: clock inversion & always_comb gating
+        v32a_code = HDR + (
+            "module demo;\n"
+            "assign inv_clk = ~i_clk;\n"
+            "always_comb begin\n"
+            "    gate_clk = i_clk & i_en;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(len(self._inspect("V32a", v32a_code)["findings"]), 2)
+
+        # V35a: mixed sync and async reset on same reset signal in one module
+        v35a_bad = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk or negedge i_rst_n ) begin\n"
+            "    if (!i_rst_n) q0 <= 1'b0;\n"
+            "    else q0 <= a;\n"
+            "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (!i_rst_n) q1 <= 1'b0;\n"
+            "    else q1 <= b;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(len(self._inspect("V35a", v35a_bad)["findings"]), 1)
+
+        v35a_good = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk or negedge i_rst_n ) begin\n"
+            "    if (!i_rst_n) q0 <= 1'b0;\n"
+            "    else q0 <= a;\n"
+            "end\n"
+            "always_ff @( posedge i_clk or negedge i_rst_n ) begin\n"
+            "    if (!i_rst_n) q1 <= 1'b0;\n"
+            "    else q1 <= b;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V35a", v35a_good)["findings"], [])
+
+        # V35b: multiple async control events in one sensitivity list
+        v35b_bad = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk or negedge i_rst_n or posedge i_set ) begin\n"
+            "    if (!i_rst_n) q <= 1'b0;\n"
+            "    else if (i_set) q <= 1'b1;\n"
+            "    else q <= a;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(len(self._inspect("V35b", v35b_bad)["findings"]), 1)
+
+        # V21 & O02 downgrade known AMD primitives / XPM / ILA / VIO to info (not review/unresolved)
+        vendor_inst = HDR + (
+            "module demo;\n"
+            "ila_c2d u_ila (\n"
+            "    .clk ( i_clk ),\n"
+            "    .probe0 ( a & b )\n"
+            ");\n"
+            "xpm_memory_sdpram u_ram (\n"
+            "    .clka ( i_clk ),\n"
+            "    .addra ( addr + 1'b1 )\n"
+            ");\n"
+            "endmodule\n"
+        )
+        v21_res = self._inspect("V21", vendor_inst)
+        self.assertTrue(v21_res["findings"])
+        self.assertTrue(all(f["status"] == "info" for f in v21_res["findings"]), v21_res)
+        o02_res = self._inspect("O02", vendor_inst)
+        self.assertTrue(o02_res["findings"])
+        self.assertTrue(all(f["status"] == "info" for f in o02_res["findings"]), o02_res)
 
 
 if __name__ == "__main__":

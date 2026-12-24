@@ -630,7 +630,13 @@ def analyze_closure(closure, part_override=None, disable_amd_stubs=False,
                 if missing_name not in missing_modules:
                     missing_modules.append(missing_name)
                 where = f"{loc[0].as_posix()}:{loc[1]}" if loc else "未知位置"
-                unresolved.append(f"缺少模块/stub/dep: '{missing_name}'（{where}）。")
+                hint = ""
+                mod_dir = getattr(closure, "module_dir", None)
+                if mod_dir is not None and mod_dir.parent.is_dir():
+                    sib_dir = mod_dir.parent / missing_name
+                    if sib_dir.is_dir() and (sib_dir / ".fpga-workbench.json").is_file():
+                        hint = f"；检测到同级模块目录 '{missing_name}'，请将其加入 .fpga-workbench.json 的 deps"
+                unresolved.append(f"缺少模块/stub/dep: '{missing_name}'（{where}{hint}）。")
                 if loc is not None:
                     if loc[0] in target_set:
                         add_finding("M05", loc, f"未知模块或缺少 stub/dep: '{missing_name}'（{message}）。")

@@ -111,27 +111,56 @@ def _cond_for_ternary(clause, q_idx):
     return clause[start:q_idx]
 
 
-def _has_valid_clog2_guard(clause, rel_start, rel_end, arg):
-    """按三目真/假分支方向核对 $clog2(arg) 是否真正在 arg <= 1 时被保护。"""
+def _match_int_cmp(cond, arg):
+    """提取 cond 中与参数 arg 相关的所有整数比较 (op_on_arg, k)，归一化为 arg <op> k。"""
     esc = re.escape(arg)
-    # 保护 $clog2 落在假分支（cond ? 1 : $clog2(arg)）：cond 在 arg==1 时必须为真
-    false_branch_guard = (
-        rf"\b{esc}\s*(?:<=|<|==)\s*1\b"
-        rf"|\b1\s*(?:>=|>|==)\s*{esc}\b"
-        rf"|\b{esc}\s*<\s*2\b"
-        rf"|\b2\s*>\s*{esc}\b"
-        rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:==|<=)\s*0\b"
-        rf"|\b0\s*(?:==|>=)\s*\$clog2\s*\(\s*{esc}\s*\)"
-    )
-    # 保护 $clog2 落在真分支（cond ? $clog2(arg) : 1）：cond 在 arg==1 时必须为假（仅 arg>=2 成立）
-    true_branch_guard = (
-        rf"\b{esc}\s*>\s*1\b"
-        rf"|\b1\s*<\s*{esc}\b"
-        rf"|\b{esc}\s*>=\s*2\b"
-        rf"|\b2\s*<=\s*{esc}\b"
-        rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:>\s*0|>=\s*1|!=\s*0)\b"
-        rf"|\b(?:0\s*(?:<|!=)|1\s*<=)\s*\$clog2\s*\(\s*{esc}\s*\)"
-    )
+    flip = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+    results = []
+    for m in re.finditer(rf"\b{esc}\s*(<=|>=|==|!=|<|>)\s*(\d+)\b", cond):
+        results.append((m.group(1), int(m.group(2))))
+    for m in re.finditer(rf"\b(\d+)\s*(<=|>=|==|!=|<|>)\s*{esc}\b", cond):
+        results.append((flip[m.group(2)], int(m.group(1))))
+    return results
+
+
+def _is_false_branch_guard(cond, arg):
+    """判断 cond 是否在 arg==1 时必为真（从而 cond ? 1 : $clog2(arg) 能保护 arg<=1 落入真分支）。"""
+    esc = re.escape(arg)
+    if re.search(
+        rf"\$clog2\s*\(\s*{esc}\s*\)\s*(?:==|<=)\s*0\b"
+        rf"|\b0\s*(?:==|>=)\s*\$clog2\s*\(\s*{esc}\s*\)",
+        cond,
+    ):
+        return True
+    for op, k in _match_int_cmp(cond, arg):
+        if op == "<=" and k >= 1:
+            return True
+        if op == "<" and k >= 2:
+            return True
+        if op == "==" and k == 1:
+            return True
+    return False
+
+
+def _is_true_branch_guard(cond, arg):
+    """判断 cond 是否仅在 arg>=2 时成立（从而 cond ? $clog2(arg) : 1 在 arg<=1 时必走假分支）。"""
+    esc = re.escape(arg)
+    if re.search(
+        rf"\$clog2\s*\(\s*{esc}\s*\)\s*(?:>\s*0|>=\s*1|!=\s*0)\b"
+        rf"|\b(?:0\s*(?:<|!=)|1\s*<=)\s*\$clog2\s*\(\s*{esc}\s*\)",
+        cond,
+    ):
+        return True
+    for op, k in _match_int_cmp(cond, arg):
+        if op == ">" and k >= 1:
+            return True
+        if op == ">=" and k >= 2:
+            return True
+    return False
+
+
+def _has_valid_clog2_guard(clause, rel_start, rel_end, arg):
+    """按三目真/假分支方向及整数区间核对 $clog2(arg) 是否真正在 arg <= 1 时被保护。"""
     pairs = _find_ternary_splits(clause)
     if pairs:
         # 情况 1：$clog2(arg) 位于某个三目条件的判别式自身，例如 ($clog2(N) > 0) ? $clog2(N) : 1
@@ -139,7 +168,7 @@ def _has_valid_clog2_guard(clause, rel_start, rel_end, arg):
             cond_start = q_idx - len(_cond_for_ternary(clause, q_idx))
             if cond_start <= rel_start and rel_end <= q_idx:
                 cond = clause[cond_start:q_idx]
-                if re.search(true_branch_guard, cond) or re.search(false_branch_guard, cond):
+                if _is_true_branch_guard(cond, arg) or _is_false_branch_guard(cond, arg):
                     return True
         # 情况 2：$clog2(arg) 位于真分支或假分支，按所在分支核对对应方向守卫
         enclosing = []
@@ -150,13 +179,13 @@ def _has_valid_clog2_guard(clause, rel_start, rel_end, arg):
                 enclosing.append((rel_start - c_idx, "false", q_idx))
         for _dist, branch, q_idx in sorted(enclosing, key=lambda item: item[0]):
             cond = _cond_for_ternary(clause, q_idx)
-            if branch == "true" and re.search(true_branch_guard, cond):
+            if branch == "true" and _is_true_branch_guard(cond, arg):
                 return True
-            if branch == "false" and re.search(false_branch_guard, cond):
+            if branch == "false" and _is_false_branch_guard(cond, arg):
                 return True
         return False
     # 非三目子句（如 generate if (DEPTH > 1) 同句）仅接受 arg >= 2 / arg > 1 方向
-    return bool(re.search(true_branch_guard, clause))
+    return _is_true_branch_guard(clause, arg)
 
 
 def check(source):
