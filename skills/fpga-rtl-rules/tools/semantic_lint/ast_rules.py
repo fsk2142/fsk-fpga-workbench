@@ -592,8 +592,13 @@ class AstRuleRunner:
         magnitude = abs(value)
         return magnitude == 0 or (magnitude & (magnitude - 1)) == 0
 
-    def _is_small_control_array(self, array_type):
-        """True for tiny enum/1-bit state tables that are never inferred as RAM."""
+    _MEM_ARRAY_NAME_RE = re.compile(
+        r"(?:^|_)(?:mem|ram|rom|buf|fifo|bram|uram|sram|cache|data|payload)(?:$|_|\d)",
+        re.IGNORECASE,
+    )
+
+    def _is_small_control_array(self, array_type, sym_name=""):
+        """True for tiny control/status/counter tables that are never inferred as RAM."""
         A = self.AST
         try:
             element = getattr(array_type, "elementType", None)
@@ -605,9 +610,14 @@ class AstRuleRunner:
             depth = int(getattr(rng, "width", 0) or 0)
         except Exception:
             return False
-        if depth <= 0 or elem_bits <= 0 or depth * elem_bits >= 64:
+        total_bits = depth * elem_bits
+        if depth <= 0 or elem_bits <= 0:
             return False
-        return isinstance(elem_ct, A.EnumType) or elem_bits == 1
+        if total_bits < 64 and (isinstance(elem_ct, A.EnumType) or elem_bits == 1):
+            return True
+        if depth <= 8 and total_bits <= 128 and sym_name and not self._MEM_ARRAY_NAME_RE.search(sym_name):
+            return True
+        return False
 
     # ---- rule implementations ------------------------------------------------
     def rule_m07(self):
@@ -630,7 +640,7 @@ class AstRuleRunner:
                         for sym in self._lhs_symbols(getattr(assign, "left", None)):
                             ct = self._canonical_type(sym)
                             if isinstance(ct, A.FixedSizeUnpackedArrayType):
-                                if self._is_small_control_array(ct):
+                                if self._is_small_control_array(ct, getattr(sym, "name", "")):
                                     continue
                                 loc = self._node_location(assign) or self._loc_of_symbol(sym)
                                 self._add(

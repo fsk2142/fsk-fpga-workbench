@@ -370,12 +370,17 @@ class GateRuleCoverageTests(unittest.TestCase):
             "module demo;\n"
             "logic [31:0] data_d;\n"
             "logic [31:0] s_aw_addr_d;\n"
+            "logic [1:0] learn_idx_d;\n"
             "always_ff @( posedge i_clk ) begin\n"
             "    if (!i_rst_n) data_d <= '0;\n"
             "    else if (i_en) data_d <= i_data;\n"
             "end\n"
             "always_ff @( posedge i_clk ) begin\n"
             "    s_aw_addr_d <= s_axi_awaddr;\n"
+            "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (!i_rst_n) learn_idx_d <= IDX_W'(0);\n"
+            "    else learn_idx_d <= learn_idx;\n"
             "end\n"
             "endmodule\n"
         )
@@ -421,6 +426,25 @@ class GateRuleCoverageTests(unittest.TestCase):
             "endmodule\n"
         )
         self.assertEqual(self._inspect("V35a", v35a_good)["findings"], [])
+
+        # Standard async-assert / sync-deassert reset synchronizer bridge is exempted from V35a
+        v35a_bridge = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_cam_pclk or posedge i_core_rst ) begin\n"
+            "    if (i_core_rst) pclk_rst_sync <= 2'b11;\n"
+            "    else pclk_rst_sync <= {pclk_rst_sync[0], 1'b0};\n"
+            "end\n"
+            "always_ff @( posedge i_eth_clk or posedge i_core_rst ) begin\n"
+            "    if (i_core_rst) rst_rx_launch <= 1'b1;\n"
+            "    else rst_rx_launch <= 1'b0;\n"
+            "end\n"
+            "always_ff @( posedge i_eth_clk ) begin\n"
+            "    if (i_core_rst) q1 <= 1'b0;\n"
+            "    else q1 <= b;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V35a", v35a_bridge)["findings"], [])
 
         # V35b: multiple async control events in one sensitivity list
         v35b_bad = HDR + (

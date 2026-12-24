@@ -631,6 +631,25 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
             self.assertTrue(any("TIMING-24" in m for m in d4_errors), d4_errors)
             self.assertTrue(any("TIMING-29" in m for m in d4_errors), d4_errors)
 
+            # Intra-group / cell-scoped set_max_delay -datapath_only alongside set_clock_groups
+            # should downgrade to INFO (not false-positive ERROR)
+            (board / "xdc" / "b_xdc_top.xdc").write_text(
+                "create_clock -period 20.0 -name clk_50m [get_ports i_clk_50m]\n"
+                "create_clock -period 8.0 -name rgmii_rxc [get_ports rgmii_rxc]\n"
+                "set_clock_groups -asynchronous \\\n"
+                "    -group [get_clocks -include_generated_clocks clk_50m] \\\n"
+                "    -group [get_clocks rgmii_rxc]\n"
+                "set_max_delay -datapath_only \\\n"
+                "    -from [get_clocks -of_objects [get_pins u_mmcm/CLKOUT0]] \\\n"
+                "    -to [get_cells -quiet u_io/sync1_reg*] 5.0\n",
+                encoding="utf-8",
+            )
+            rep_intra, _ = doctor_json(board)
+            d4_intra_err = [i["message"] for i in rep_intra["issues"] if i["code"] == "D4" and i["severity"] == "ERROR"]
+            d4_intra_info = [i["message"] for i in rep_intra["issues"] if i["code"] == "D4" and i["severity"] == "INFO"]
+            self.assertFalse(any("TIMING-24" in m for m in d4_intra_err), d4_intra_err)
+            self.assertTrue(any("TIMING-24" in m for m in d4_intra_info), d4_intra_info)
+
             # Verify OOC blocking IDs include TIMING-29/31 (and NOT TIMING-18)
             self.assertIn("TIMING-29", doc_mod._OOC_BLOCKING_IDS)
             self.assertIn("TIMING-31", doc_mod._OOC_BLOCKING_IDS)

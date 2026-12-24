@@ -17,11 +17,15 @@ CATEGORY = "naming"
 COVERAGE = "partial"
 
 R_SUFFIX_RE = re.compile(r"_r{1,2}$")
+_CONST_ATOM = r"(?:'[01xXzZ]|\d+(?:'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+)?|[A-Z][A-Z0-9_]*)"
 LITERAL_RE = re.compile(
     r"^(?:'[01xXzZ]|\d+(?:'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+)?)$"
 )
 CONST_REPL_RE = re.compile(
-    r"^\{\s*[^{}\r\n]+\s*\{\s*(?:'[01xXzZ]|\d+(?:'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+)?|[A-Z][A-Z0-9_]*)\s*\}\s*\}$"
+    rf"^\{{[ \t]*[^{{}}\r\n]+[ \t]*\{{[ \t]*{_CONST_ATOM}[ \t]*\}}[ \t]*\}}$"
+)
+CONST_CAST_RE = re.compile(
+    rf"^(?:\d+|[A-Za-z_]\w*)\s*'\s*\(\s*{_CONST_ATOM}\s*\)$"
 )
 ALL_CAPS_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 NEXT_STATE_RE = re.compile(r"(?:^(?:nxt|next)_|_(?:nxt|next)$)", re.I)
@@ -122,7 +126,7 @@ def _collect_signal_drives(source):
 
 
 def _classify_write(name, lhs_text, rhs):
-    if LITERAL_RE.fullmatch(rhs) or CONST_REPL_RE.fullmatch(rhs):
+    if LITERAL_RE.fullmatch(rhs) or CONST_REPL_RE.fullmatch(rhs) or CONST_CAST_RE.fullmatch(rhs):
         return "const", rhs
     if _is_self_shift_concat(name, rhs) or _is_element_self_shift(name, lhs_text, rhs):
         return "self_shift", rhs

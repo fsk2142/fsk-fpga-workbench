@@ -585,6 +585,83 @@ def _audit_xdc_multicycle_paths(active: str, rel_xdc: str, scope_label: str, iss
                 break
 
 
+def _extract_tcl_clock_names(expr: str) -> set[str]:
+    names = set()
+    for m in re.finditer(r"\[get_clocks\b([^\[\]]*)\]", expr):
+        body = m.group(1)
+        if "-of_objects" in body:
+            continue
+        tokens = _split_tcl_tokens(body)
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok.startswith("-"):
+                i += 2 if tok in ("-filter", "-regexp", "-nocase") else 1
+                continue
+            cleaned = tok.strip("{}\"'")
+            for sub in cleaned.split():
+                if sub and not sub.startswith("-"):
+                    names.add(sub)
+            i += 1
+    return names
+
+
+def _classify_board_async_maxdelay(active: str) -> tuple[str, tuple[str, str] | None]:
+    """区分板级 XDC 中确凿跨组覆盖的 TIMING-24（confirmed）与无法静态证明跨组的同文件共存（possible）。"""
+    joined = re.sub(r"\\\r?\n", " ", active)
+    async_groups_list: list[list[set[str]]] = []
+    max_delay_cmds: list[str] = []
+    for raw_line in joined.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", line):
+            tokens = _split_tcl_tokens(line)
+            groups: list[set[str]] = []
+            i = 1
+            while i < len(tokens):
+                if tokens[i] == "-group" and i + 1 < len(tokens):
+                    clks = _extract_tcl_clock_names(tokens[i + 1])
+                    if not clks:
+                        bare = tokens[i + 1].strip("{}\"'")
+                        if bare and not bare.startswith("["):
+                            clks = set(bare.split())
+                    if clks:
+                        groups.append(clks)
+                    i += 2
+                    continue
+                i += 1
+            if len(groups) >= 2:
+                async_groups_list.append(groups)
+        elif re.search(r"\bset_max_delay\b[^\n]*-datapath_only\b", line):
+            max_delay_cmds.append(line)
+
+    for cmd in max_delay_cmds:
+        tokens = _split_tcl_tokens(cmd)
+        from_clks = set()
+        to_clks = set()
+        i = 1
+        while i < len(tokens):
+            if tokens[i] == "-from" and i + 1 < len(tokens):
+                from_clks |= _extract_tcl_clock_names(tokens[i + 1])
+                i += 2
+            elif tokens[i] == "-to" and i + 1 < len(tokens):
+                to_clks |= _extract_tcl_clock_names(tokens[i + 1])
+                i += 2
+            else:
+                i += 1
+        if not from_clks or not to_clks:
+            continue
+        for groups in async_groups_list:
+            from_g = {idx for idx, g in enumerate(groups) if g & from_clks}
+            to_g = {idx for idx, g in enumerate(groups) if g & to_clks}
+            if from_g and to_g and any(fi != ti for fi in from_g for ti in to_g):
+                c1 = sorted(from_clks)[0]
+                c2 = sorted(to_clks)[0]
+                return "confirmed", (c1, c2)
+    return "possible", None
+
+
 def _check_board_xdc_audit(board_dir: Path, root: Path, issues):
     xdc_dir = board_dir / "xdc"
     if not xdc_dir.is_dir():
@@ -599,18 +676,31 @@ def _check_board_xdc_audit(board_dir: Path, root: Path, issues):
         except OSError:
             continue
         rel_xdc = xdc_path.relative_to(root).as_posix()
-        has_async_groups = bool(re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", active))
-        has_max_delay_dp = bool(re.search(r"\bset_max_delay\b[^\n]*-datapath_only\b", active))
-        has_false_path = bool(re.search(r"\bset_false_path\b", active))
+        active_joined = re.sub(r"\\\r?\n", " ", active)
+        has_async_groups = bool(re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", active_joined))
+        has_max_delay_dp = bool(re.search(r"\bset_max_delay\b[^\n]*-datapath_only\b", active_joined))
+        has_false_path = bool(re.search(r"\bset_false_path\b", active_joined))
         if has_async_groups and has_max_delay_dp:
-            _add_issue(
-                issues,
-                "D4",
-                "ERROR",
-                rel_xdc,
-                "板级 XDC 同时包含 set_clock_groups -asynchronous 与 set_max_delay -datapath_only，"
-                "前者优先级最高会静默覆盖多比特 CDC 偏斜上限（TIMING-24），请拆分为路径级 set_false_path 或核查 report_exceptions -ignored。",
-            )
+            kind, pair = _classify_board_async_maxdelay(active)
+            if kind == "confirmed" and pair is not None:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "ERROR",
+                    rel_xdc,
+                    f"板级 XDC 的 set_max_delay -datapath_only（{pair[0]} -> {pair[1]}）跨接了 "
+                    "set_clock_groups -asynchronous 隔离的时钟组，前者会被最高优先级静默覆盖（TIMING-24），"
+                    "请拆分为路径级 set_false_path 或核查 report_exceptions -ignored。",
+                )
+            else:
+                _add_issue(
+                    issues,
+                    "D4",
+                    "INFO",
+                    rel_xdc,
+                    "板级 XDC 同时包含 set_clock_groups -asynchronous 与未显式指明跨组时钟的 set_max_delay -datapath_only，"
+                    "请确认两者作用于不同时钟对并通过 report_exceptions -ignored 复核（TIMING-24）。",
+                )
         elif has_false_path and has_max_delay_dp:
             _add_issue(
                 issues,

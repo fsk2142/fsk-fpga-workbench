@@ -407,6 +407,39 @@ endmodule
 """,
             "M07",
         )
+        # Tiny non-memory control/counter table (depth <= 8, <= 128 bits) is skipped;
+        # larger data buffer array (48 bytes) is still flagged.
+        self.assert_rule_negative(
+            """module top(input logic i_clk, input logic i_rst, output logic [15:0] o_y);
+    logic [15:0] entry_age [0:3];
+    always_ff @(posedge i_clk) begin
+        if (i_rst) begin
+            entry_age[0] <= 16'd0;
+            entry_age[1] <= 16'd0;
+        end else begin
+            entry_age[0] <= entry_age[0] + 16'd1;
+        end
+    end
+    assign o_y = entry_age[0];
+endmodule
+""",
+            "M07",
+        )
+        self.assert_rule_positive(
+            """module top(input logic i_clk, input logic i_rst, input logic [7:0] i_d, output logic [7:0] o_y);
+    logic [7:0] tx_buf [0:47];
+    always_ff @(posedge i_clk) begin
+        if (i_rst) begin
+            tx_buf[0] <= 8'h00;
+        end else begin
+            tx_buf[0] <= i_d;
+        end
+    end
+    assign o_y = tx_buf[0];
+endmodule
+""",
+            "M07",
+        )
 
     def test_m08_negedge_async_reset_multiplier_seven_ultrascale_and_versal(self):
         code = """module top(input logic i_clk, input logic i_rst, input logic [7:0] i_a, input logic [7:0] i_b,

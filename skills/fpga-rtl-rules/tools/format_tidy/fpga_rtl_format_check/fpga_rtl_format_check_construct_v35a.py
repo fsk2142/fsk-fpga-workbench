@@ -19,6 +19,33 @@ EDGE_EVENT_RE = re.compile(r"\b(?:posedge|negedge)\s+([A-Za-z_]\w*)")
 FIRST_IF_RE = re.compile(r"\bif\s*\(\s*([!~]?\s*[A-Za-z_]\w*)\s*\)")
 SOLE_RST_RE = re.compile(rf"^[!~]?\s*({RESET_SIGNAL})$")
 ENDMODULE_RE = re.compile(r"\bendmodule\b")
+NBA_RE = re.compile(r"\b([A-Za-z_]\w*)(?:\s*\[[^\]\r\n]+\])*\s*<=\s*([^;]+);")
+CONST_VAL_RE = re.compile(
+    r"^(?:'[01xXzZ]|\d+(?:'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+)?|\{\s*[^{}\r\n]+\s*\{\s*(?:'[01]|\d+'[bBdDhH][01]+)\s*\}\s*\})$"
+)
+
+
+def _is_reset_bridge_block(body_text):
+    """识别标准的异步置位/同步释放复位同步桥或复位发射寄存器块。"""
+    nbas = NBA_RE.findall(body_text)
+    if not nbas:
+        return False
+    targets = {lhs for lhs, _ in nbas}
+    if not all(RESET_SIGNAL_RE.fullmatch(t) for t in targets):
+        return False
+    for lhs, raw_rhs in nbas:
+        rhs = " ".join(raw_rhs.split())
+        if CONST_VAL_RE.fullmatch(rhs):
+            continue
+        if rhs.startswith("{") and rhs.endswith("}"):
+            parts = [p.strip() for p in rhs[1:-1].split(",")]
+            esc = re.escape(lhs)
+            if len(parts) == 2 and any(
+                re.fullmatch(rf"{esc}\s*\[[^\]\r\n]+\]", p) for p in parts
+            ) and any(CONST_VAL_RE.fullmatch(p) for p in parts):
+                continue
+        return False
+    return True
 
 
 def _unit_ranges(source):
@@ -56,6 +83,9 @@ def check(source):
             if not events:
                 continue
             if len(events) >= 2:
+                body_text = code[opening.start() + sm.end():end]
+                if len(events) == 2 and _is_reset_bridge_block(body_text):
+                    continue
                 for sig in events[1:]:
                     if RESET_SIGNAL_RE.fullmatch(sig):
                         async_uses[sig].append((opening.start(), opening.start() + sm.end()))
