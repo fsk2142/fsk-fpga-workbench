@@ -44,9 +44,7 @@
 
 ```systemverilog
 `ifndef SYNTHESIS
-// 用途 : 停顿期间保持有效数据。
-// 触发 : 数据有效但接收端未就绪。
-// 失败 : 触发后的下一采样拍数据发生变化。
+// ASSERT: 停顿期间保持有效数据。
 assert property (@( posedge i_clk ) disable iff (!i_rst_n)
     m_axis_tvalid && !m_axis_tready |=> $stable(m_axis_tdata));
 `endif

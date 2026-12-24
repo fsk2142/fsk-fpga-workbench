@@ -69,6 +69,96 @@ def _clause_bounds(code, match_start, match_end):
     return clause_start, clause_end
 
 
+def _find_ternary_splits(clause):
+    """返回子句内全部三目表达式 (q_idx, colon_idx, depth)（按括号嵌套准确配对 ? 与 :）。"""
+    stack = []
+    pairs = []
+    depth = 0
+    for idx, ch in enumerate(clause):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == "?":
+            stack.append((idx, depth))
+        elif ch == ":" and stack and stack[-1][1] == depth:
+            q_idx, q_depth = stack.pop()
+            pairs.append((q_idx, idx, q_depth))
+    return pairs
+
+
+def _cond_for_ternary(clause, q_idx):
+    """截取三目运算符 `?` 左侧所属条件片段（截断于同层 `=`、`:`、`?`、`,` 或未配对左括号）。"""
+    depth = 0
+    start = 0
+    for idx in range(q_idx - 1, -1, -1):
+        ch = clause[idx]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth > 0:
+                depth -= 1
+            else:
+                start = idx + 1
+                break
+        elif depth == 0 and ch in "?:=,;":
+            if ch == "=" and idx > 0 and clause[idx - 1] in "<>=!":
+                continue
+            if ch == "=" and idx + 1 < q_idx and clause[idx + 1] == "=":
+                continue
+            start = idx + 1
+            break
+    return clause[start:q_idx]
+
+
+def _has_valid_clog2_guard(clause, rel_start, rel_end, arg):
+    """按三目真/假分支方向核对 $clog2(arg) 是否真正在 arg <= 1 时被保护。"""
+    esc = re.escape(arg)
+    # 保护 $clog2 落在假分支（cond ? 1 : $clog2(arg)）：cond 在 arg==1 时必须为真
+    false_branch_guard = (
+        rf"\b{esc}\s*(?:<=|<|==)\s*1\b"
+        rf"|\b1\s*(?:>=|>|==)\s*{esc}\b"
+        rf"|\b{esc}\s*<\s*2\b"
+        rf"|\b2\s*>\s*{esc}\b"
+        rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:==|<=)\s*0\b"
+        rf"|\b0\s*(?:==|>=)\s*\$clog2\s*\(\s*{esc}\s*\)"
+    )
+    # 保护 $clog2 落在真分支（cond ? $clog2(arg) : 1）：cond 在 arg==1 时必须为假（仅 arg>=2 成立）
+    true_branch_guard = (
+        rf"\b{esc}\s*>\s*1\b"
+        rf"|\b1\s*<\s*{esc}\b"
+        rf"|\b{esc}\s*>=\s*2\b"
+        rf"|\b2\s*<=\s*{esc}\b"
+        rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:>\s*0|>=\s*1|!=\s*0)\b"
+        rf"|\b(?:0\s*(?:<|!=)|1\s*<=)\s*\$clog2\s*\(\s*{esc}\s*\)"
+    )
+    pairs = _find_ternary_splits(clause)
+    if pairs:
+        # 情况 1：$clog2(arg) 位于某个三目条件的判别式自身，例如 ($clog2(N) > 0) ? $clog2(N) : 1
+        for q_idx, _c_idx, _d in pairs:
+            cond_start = q_idx - len(_cond_for_ternary(clause, q_idx))
+            if cond_start <= rel_start and rel_end <= q_idx:
+                cond = clause[cond_start:q_idx]
+                if re.search(true_branch_guard, cond) or re.search(false_branch_guard, cond):
+                    return True
+        # 情况 2：$clog2(arg) 位于真分支或假分支，按所在分支核对对应方向守卫
+        enclosing = []
+        for q_idx, c_idx, _d in pairs:
+            if q_idx < rel_start < c_idx:
+                enclosing.append((c_idx - q_idx, "true", q_idx))
+            elif rel_start > c_idx:
+                enclosing.append((rel_start - c_idx, "false", q_idx))
+        for _dist, branch, q_idx in sorted(enclosing, key=lambda item: item[0]):
+            cond = _cond_for_ternary(clause, q_idx)
+            if branch == "true" and re.search(true_branch_guard, cond):
+                return True
+            if branch == "false" and re.search(false_branch_guard, cond):
+                return True
+        return False
+    # 非三目子句（如 generate if (DEPTH > 1) 同句）仅接受 arg >= 2 / arg > 1 方向
+    return bool(re.search(true_branch_guard, clause))
+
+
 def check(source):
     """检查 $clog2(PARAM) 是否存在参数为 1 时退化为 0 宽度的风险。"""
     code = source.code
@@ -78,14 +168,9 @@ def check(source):
         arg = match.group(1)
         clause_start, clause_end = _clause_bounds(code, match.start(), match.end())
         clause = code[clause_start:clause_end]
-        esc = re.escape(arg)
-        guard_pat = (
-            rf"\b{esc}\s*(?:<=|<|==|>=|>)\s*[12]\b"
-            rf"|\b[12]\s*(?:>=|>|==|<=|<)\s*{esc}\b"
-            rf"|\$clog2\s*\(\s*{esc}\s*\)\s*(?:>\s*0|>=\s*1|!=\s*0|==\s*0|<=\s*0)\b"
-            rf"|\b(?:0\s*(?:<|!=|==|>=)|1\s*<=)\s*\$clog2\s*\(\s*{esc}\s*\)"
-        )
-        if re.search(guard_pat, clause):
+        if _has_valid_clog2_guard(
+            clause, match.start() - clause_start, match.end() - clause_start, arg
+        ):
             continue
         yield Finding(
             *match.span(),

@@ -139,7 +139,7 @@ assign 按章节、分支及空行分组，每组有副标题和功能说明，�
 错误：把组合变量声明放 Combinational Logic，或用 `_r1/_d1` 命名打拍。AXIS 的 `s_axis_tready` 是输出也仍保留协议角色名；普通 MDIO 输出则需要 `o_`。
 
 ```systemverilog
-//---- 接收握手 ----
+// CTRL: 接收握手
 // 有效与就绪共同确定本拍是否接受输入。
 assign take_rx = s_axis_tvalid && s_axis_tready;
 ```

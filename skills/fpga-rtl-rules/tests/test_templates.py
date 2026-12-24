@@ -1363,8 +1363,8 @@ class TemplateRulesTests(unittest.TestCase):
                 ") (\n"
                 "    input       logic   [(N > 1) ? 1 : 0]                           i_a\n"
                 ");\n"
-                "                localparam  int                                     W1  =   (N > 1) ? 1 : ($clog2(N));\n"
-                "                localparam  int                                     W2  =   (N > 1) ? 1 : int'($clog2(N));\n"
+                "                localparam  int                                     W1  =   (N <= 1) ? 1 : ($clog2(N));\n"
+                "                localparam  int                                     W2  =   (N <= 1) ? 1 : int'($clog2(N));\n"
                 "                logic   [3:0]a_meta;\n"
                 "                pkg::state_t                                        st_meta;\n"
                 "sub #(.N(N), .W((N > 1) ? 1 : 0)) u_sub (.a($clog2(N)));\n"
@@ -1501,6 +1501,109 @@ class TemplateRulesTests(unittest.TestCase):
             good_res = run_set(p_good)
             for rid in rules:
                 self.assertEqual(good_res[rid], [], f'{rid} unexpected findings: {good_res[rid]}')
+
+    def test_v28_v33_v34_audit_edge_cases_and_rule_doc_examples(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        cli = ROOT / 'scripts/fsk_wb.py'
+        with tempfile.TemporaryDirectory() as tmp:
+            v33_sv = (
+                "// Author : FSK\n"
+                "module m_v33_edge #(\n"
+                "    parameter int n_lanes = 4\n"
+                ") (\n"
+                "    input  logic [7:0] i_a,\n"
+                "    input  logic [7:0] i_b,\n"
+                "    output logic [7:0] o_bad1,\n"
+                "    output logic [7:0] o_bad2,\n"
+                "    output logic [7:0] o_ok1,\n"
+                "    output logic [7:0] o_ok2,\n"
+                "    output logic [7:0] o_gen [0:1]\n"
+                ");\n"
+                "localparam int width = 8;\n"
+                "assign o_bad1 = $unsigned(i_a) / i_b;\n"
+                "assign o_bad2 = $unsigned(i_a / i_b);\n"
+                "assign o_ok1  = i_a / width;\n"
+                "assign o_ok2  = i_a / (width + n_lanes);\n"
+                "genvar g;\n"
+                "generate\n"
+                "    for (g = 0; g < n_lanes / 2; g = g + 1) begin : g_lane\n"
+                "        assign o_gen[g] = i_a / i_b;\n"
+                "    end\n"
+                "endgenerate\n"
+                "always_comb begin\n"
+                "    $display(\"%0d\", i_a / i_b);\n"
+                "end\n"
+                "endmodule\n"
+            )
+            v28_sv = (
+                "// Author : FSK\n"
+                "module m_v28_edge #(\n"
+                "    parameter int D1 = 4,\n"
+                "    parameter int D2 = 4,\n"
+                "    parameter int D3 = 4,\n"
+                "    parameter int D4 = 4,\n"
+                "    parameter int OK1 = 4,\n"
+                "    parameter int OK2 = 4,\n"
+                "    parameter int OK3 = 4\n"
+                ") ();\n"
+                "localparam int W_BAD1 = (D1 >= 1) ? $clog2(D1) : 1;\n"
+                "localparam int W_BAD2 = (1 <= D2) ? $clog2(D2) : 1;\n"
+                "localparam int W_BAD3 = (D3 < 2) ? $clog2(D3) : 1;\n"
+                "localparam int W_BAD4 = (D4 > 1) ? 1 : $clog2(D4);\n"
+                "localparam int W_OK1  = (OK1 <= 1) ? 1 : $clog2(OK1);\n"
+                "localparam int W_OK2  = (OK2 >= 2) ? $clog2(OK2) : 1;\n"
+                "localparam int W_OK3  = ($clog2(OK3) > 0) ? $clog2(OK3) : 1;\n"
+                "endmodule\n"
+            )
+            v34_sv = (
+                "// Author : FSK\n"
+                "module m_v34_edge ();\n"
+                "typedef logic [7:0] byte8;\n"
+                "typedef enum logic [1:0] { S0 = 2'd0, S1 = 2'd1 } my_state;\n"
+                "localparam int CNT_W = 8;\n"
+                "logic [7:0] a, b;\n"
+                "my_state st;\n"
+                "assign a  = byte8'(1);\n"
+                "assign st = my_state'(1);\n"
+                "assign b  = CNT_W'(1);\n"
+                "endmodule\n"
+            )
+            for name, content in (('v33.sv', v33_sv), ('v28.sv', v28_sv), ('v34.sv', v34_sv)):
+                (Path(tmp) / name).write_text(content, encoding='utf-8', newline='\n')
+
+            def run_one(fname, rule):
+                out = json.loads(subprocess.run(
+                    [sys.executable, '-B', str(cli), 'check', '--rule', rule,
+                     '--json', '--root', tmp, str(Path(tmp) / fname)],
+                    capture_output=True, text=True, encoding='utf-8',
+                ).stdout)
+                return out['files'][0]['rules'][0]['findings']
+
+            f_v33 = run_one('v33.sv', 'V33')
+            self.assertEqual(len(f_v33), 3, f_v33)  # $unsigned(i_a)/i_b, $unsigned(i_a/i_b), generate body i_a/i_b
+
+            f_v28 = run_one('v28.sv', 'V28')
+            self.assertEqual(len(f_v28), 4, f_v28)
+            reasons = ' '.join(f['reason'] for f in f_v28)
+            for p in ('D1', 'D2', 'D3', 'D4'):
+                self.assertIn(p, reasons)
+            for p in ('OK1', 'OK2', 'OK3'):
+                self.assertNotIn(p, reasons)
+
+            f_v34 = run_one('v34.sv', 'V34')
+            self.assertEqual(len(f_v34), 1, f_v34)
+            self.assertIn("CNT_W'(1)", f_v34[0]['reason'])
+
+        # Rule docs must not keep deprecated //---- or legacy 3-field assert comments in examples
+        for rel in ('references/rules/naming.md', 'references/rules/rtl-constructs.md'):
+            txt = (ROOT / rel).read_text(encoding='utf-8')
+            self.assertNotIn('//---- ', txt, f'{rel} still contains deprecated //---- example')
+        ag_txt = (ROOT / 'references/rules/assertions-and-guards.md').read_text(encoding='utf-8')
+        self.assertNotIn('// 用途 :', ag_txt)
+        self.assertIn('// ASSERT:', ag_txt)
 
 
 if __name__ == '__main__':

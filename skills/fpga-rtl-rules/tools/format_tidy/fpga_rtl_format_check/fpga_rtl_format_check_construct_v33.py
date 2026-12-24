@@ -12,7 +12,10 @@ COVERAGE = "partial"
 
 DIV_MOD_RE = re.compile(r"(?<![/*])([/%])(?![/*=])")
 PARAM_DECL_RE = re.compile(r"\b(?:parameter|localparam|genvar|typedef)\b[^;]*;", re.S)
-GEN_COND_RE = re.compile(r"\b(?:if|for)\s*\([^;{}]*\)\s*begin\s*:\s*g_", re.S)
+GEN_HEADER_RE = re.compile(r"\b(?:if|for)\s*\(")
+GEN_BEGIN_RE = re.compile(r"^[ \t\r\n]*begin\s*:\s*g_")
+PARAM_NAME_DECL_RE = re.compile(r"\b(?:parameter|localparam|genvar)\b([^;]*);", re.S)
+IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\b")
 CONST_DIVISOR_RE = re.compile(
     r"^[ \t]*(?:"
     r"\d+(?:'[bBoOdDhH][0-9a-fA-F_]+)?"
@@ -21,13 +24,112 @@ CONST_DIVISOR_RE = re.compile(
     r")(?![A-Za-z0-9_\[\.])"
 )
 SIGNAL_DIVISOR_RE = re.compile(r"^[ \t]*(?:\(\s*)?([a-z][A-Za-z0-9_]*)")
-SYSTEM_CALL_RE = re.compile(r"\$[a-zA-Z_]\w*\s*\([^;]*$")
+_SKIP_SYS_CALLS = frozenset({
+    "$display", "$displayb", "$displayo", "$displayh",
+    "$write", "$writeb", "$writeo", "$writeh",
+    "$strobe", "$strobeb", "$strobeo", "$strobeh",
+    "$monitor", "$fdisplay", "$fwrite", "$fstrobe", "$fmonitor",
+    "$sformat", "$sformatf", "$swrite",
+    "$info", "$warning", "$error", "$fatal", "$finish", "$stop",
+    "$clog2", "$bits", "$size", "$left", "$right", "$high", "$low",
+    "$increment", "$dimensions", "$unpacked_dimensions", "$typename",
+})
+
+
+def _balanced_paren_end(code, open_idx):
+    depth = 0
+    for idx in range(open_idx, len(code)):
+        ch = code[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
 
 
 def _const_context_spans(code):
     spans = [(m.start(), m.end()) for m in PARAM_DECL_RE.finditer(code)]
-    spans.extend((m.start(), m.end()) for m in GEN_COND_RE.finditer(code))
+    # 仅放行 generate 条件头（if (...) begin : g_ / for (...) begin : g_），不放行块体内运行期除法
+    for match in GEN_HEADER_RE.finditer(code):
+        open_idx = match.end() - 1
+        close_idx = _balanced_paren_end(code, open_idx)
+        if close_idx != -1 and GEN_BEGIN_RE.match(code[close_idx + 1:min(len(code), close_idx + 40)]):
+            spans.append((match.start(), close_idx + 1))
     return spans
+
+
+def _collect_param_names(code):
+    names = set()
+    for match in PARAM_NAME_DECL_RE.finditer(code):
+        body = match.group(1)
+        # 拆分顶层逗号列表（跳过括号内的初始化表达式逗号）
+        parts = []
+        depth = 0
+        start = 0
+        for idx, ch in enumerate(body):
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth = max(0, depth - 1)
+            elif ch == "," and depth == 0:
+                parts.append(body[start:idx])
+                start = idx + 1
+        parts.append(body[start:])
+        for part in parts:
+            lhs = part.split("=", 1)[0]
+            lhs = re.sub(r"\[[^\]]*\]", " ", lhs)
+            idents = IDENT_RE.findall(lhs)
+            if idents:
+                names.add(idents[-1])
+    return names
+
+
+def _inside_skip_system_call(code, pos):
+    """按括号深度判断 pos 是否真正位于非综合/编译期系统调用（如 $display/$clog2）实参内。"""
+    depth = 0
+    limit = max(0, pos - 240)
+    idx = pos - 1
+    while idx >= limit:
+        ch = code[idx]
+        if ch == ";":
+            return False
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth > 0:
+                depth -= 1
+            else:
+                j = idx - 1
+                while j >= limit and code[j] in " \t\r\n":
+                    j -= 1
+                end_id = j + 1
+                while j >= limit and (code[j].isalnum() or code[j] in "_$"):
+                    j -= 1
+                callee = code[j + 1:end_id]
+                if callee in _SKIP_SYS_CALLS:
+                    return True
+        idx -= 1
+    return False
+
+
+def _is_const_expr_with_params(rhs, param_names):
+    """判断除数是否为本文件声明的 parameter/localparam/genvar 常量（支持小写命名）。"""
+    stripped = rhs.lstrip(" \t")
+    if not stripped:
+        return False
+    if stripped[0] == "(":
+        close_idx = _balanced_paren_end(stripped, 0)
+        if close_idx == -1:
+            return False
+        inner = stripped[1:close_idx]
+        if not re.fullmatch(r"[\s0-9A-Za-z_'+\-*<>|&^]+", inner):
+            return False
+        idents = IDENT_RE.findall(re.sub(r"\d+'[bBoOdDhH][0-9a-fA-F_]+", " ", inner))
+        return bool(idents) and all(ident.isupper() or ident in param_names for ident in idents)
+    m = re.match(r"^([A-Za-z_]\w*)(?![A-Za-z0-9_\[\.])", stripped)
+    return bool(m and m.group(1) in param_names)
 
 
 def check(source):
@@ -35,17 +137,16 @@ def check(source):
     sim_spans = sim_only_spans(source)
     code = source.code
     const_spans = _const_context_spans(code)
+    param_names = _collect_param_names(code)
 
     for match in DIV_MOD_RE.finditer(code):
         pos = match.start(1)
         if in_spans(pos, sim_spans) or in_spans(pos, const_spans):
             continue
-        # Skip system task format strings or calls like $display/$error (strings are masked, guard $call args too)
-        prefix = code[max(0, pos - 120):pos]
-        if SYSTEM_CALL_RE.search(prefix):
+        if _inside_skip_system_call(code, pos):
             continue
         rhs = code[match.end(1):min(len(code), match.end(1) + 80)]
-        if CONST_DIVISOR_RE.match(rhs):
+        if CONST_DIVISOR_RE.match(rhs) or _is_const_expr_with_params(rhs, param_names):
             continue
         sig_m = SIGNAL_DIVISOR_RE.match(rhs)
         if not sig_m:
