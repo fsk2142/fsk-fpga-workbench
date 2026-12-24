@@ -29,7 +29,7 @@ Antigravity 在 `write_to_file`、`replace_file_content`、`multi_replace_file_c
 
 ### DeepSeek Harness 原生插件
 
-在桌面端打开「插件」→「添加插件」，输入 `https://github.com/fsk2142/fsk-fpga-workbench.git`，或选择通过 `npm pack` 生成的本地 `.tgz`。安装后在「已安装」中确认 `fsk fpga workbench` 已启用。组合包注册五个 Workbench Skill，声明兼容 `dsh >=0.1.7-rc.1 <0.4.0-0`（已实测验证 `dsh 0.3.0-rc.1` / `0.3.0-rc.2`）。CLI（`headless` profile）亦可通过 `dsh plugin --profile headless add <repo-or-tgz>` 安装后使用 `dsh --profile headless ...` 调用（需先配置 `dsh` PATH 与对应推理凭据）。
+在桌面端打开「插件」→「添加插件」，输入 `https://github.com/fsk2142/fsk-fpga-workbench.git`，或选择通过 `npm pack` 生成的本地 `.tgz`。安装后在「已安装」中确认 `fsk fpga workbench` 已启用。组合包注册五个 Workbench Skill，声明兼容 `dsh >=0.1.7-rc.1 <0.5.0-0`（已实测验证 `dsh 0.3.0-rc.1` / `0.3.0-rc.2` / `0.4.0-alpha.1`）。CLI（`headless` profile）亦可通过 `dsh plugin --profile headless add <repo-or-tgz>` 安装后使用 `dsh --profile headless ...` 调用（需先配置 `dsh` PATH 与对应推理凭据）。
 
 ### Codex 与 DeepSeek Harness 的工程 Skill
 

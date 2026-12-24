@@ -25,7 +25,7 @@ class DeepSeekBundleTest(unittest.TestCase):
         self.assertLessEqual((ROOT / package["icon"]).stat().st_size, 256 * 1024)
         self.assertEqual(len(list((ROOT / "skills").glob("*/SKILL.md"))), 5)
         self.assertNotIn("scripts", package)
-        self.assertEqual(package["engines"]["dsh"], ">=0.1.7-rc.1 <0.4.0-0")
+        self.assertEqual(package["engines"]["dsh"], ">=0.1.7-rc.1 <0.5.0-0")
 
 
 if __name__ == "__main__":
