@@ -6,7 +6,7 @@ import re
 
 from fpga_rtl_format_common import Finding, in_spans, run, sim_only_spans
 from fpga_rtl_format_common.layout import processes
-from fpga_rtl_format_check_construct_v24 import RESET_SIGNAL, RESET_SIGNAL_RE
+from fpga_rtl_format_check_construct_v24 import NON_RESET_SUFFIX, RESET_SIGNAL_RE
 
 
 RULE_ID = "V35a"
@@ -14,11 +14,55 @@ TITLE = "同模块禁止对同一复位信号混用同步与异步复位"
 CATEGORY = "construct"
 COVERAGE = "partial"
 
-SENS_RE = re.compile(r"^\s*always(?:_ff)?\s*@\s*\(([^()\r\n]+)\)")
+V35_RESET_SIGNAL_RE = re.compile(
+    rf"^(?!(?:ev|pkt|rx|tx)_)(?:[A-Za-z0-9_]*_)?(?:[asn]?rst|a?reset)"
+    rf"(?!(?:_{NON_RESET_SUFFIX}(?:_[A-Za-z0-9_]*)?|_rel[A-Za-z0-9_]*)\b)\w*$",
+    re.I,
+)
+CLK_TAIL_RE = re.compile(r"(?:^|_)(?:a?clk|clock)(?:_\d+[a-z]*)?$", re.I)
+PREFIX_RE = re.compile(r"\s*(?:begin(?:\s*:\s*[A-Za-z_]\w*)?\s*)?")
+ATTR_HEAD_RE = re.compile(r"\(\*[\s\S]*?\*\)")
+_STMT_KW_NOT_TYPE = (
+    r"if|else|case|casez|casex|for|foreach|while|repeat|forever|return|assign|"
+    r"begin|end|unique|unique0|priority|assert|assume|cover|restrict|disable|wait"
+)
+LOCAL_DECL_HEAD_RE = re.compile(
+    r"(?:(?:automatic|static|const|var)\s+)*"
+    r"(?:"
+    r"(?:logic|reg|bit|int|integer|byte|shortint|longint|real|shortreal|realtime|time|string|localparam)\b[^;]*;"
+    r"|(?!(?:" + _STMT_KW_NOT_TYPE + r")\b)[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\s+"
+    r"(?:\[[^\]\r\n]+\]\s*)*[A-Za-z_]\w*\s*(?:\[[^\]\r\n]+\]\s*)*(?:=(?!=)[^;]*)?;"
+    r")"
+)
+SENS_RE = re.compile(r"^\s*(?:\(\*(?:[^*\r\n]|\*(?!\)))*\*\)\s*)*always(?:_ff)?\s*@\s*\(([^()]+)\)")
 EDGE_EVENT_RE = re.compile(r"\b(?:posedge|negedge)\s+([A-Za-z_]\w*)")
-FIRST_IF_RE = re.compile(r"\bif\s*\(\s*([!~]?\s*[A-Za-z_]\w*)\s*\)")
-SOLE_RST_RE = re.compile(rf"^[!~]?\s*({RESET_SIGNAL})$")
+FIRST_IF_RE = re.compile(
+    r"(?:(?:unique0?|priority)\s+)?if\s*\(\s*(?:"
+    r"[!~]?\s*([A-Za-z_]\w*)"
+    r"|([A-Za-z_]\w*)\s*==\s*1'b[01]"
+    r"|1'b[01]\s*==\s*([A-Za-z_]\w*)"
+    r")\s*\)"
+)
 ENDMODULE_RE = re.compile(r"\bendmodule\b")
+
+
+def _skip_block_header(code, pos, end):
+    """跳过 begin[:label]、块首 (* ... *) 属性及局部变量声明，定位到首条可执行语句。"""
+    m_prefix = PREFIX_RE.match(code, pos, end)
+    cur = m_prefix.end() if m_prefix else pos
+    while cur < end:
+        while cur < end and code[cur] in " \t\r\n":
+            cur += 1
+        if cur >= end:
+            break
+        if m_attr := ATTR_HEAD_RE.match(code, cur, end):
+            cur = m_attr.end()
+            continue
+        if m_decl := LOCAL_DECL_HEAD_RE.match(code, cur, end):
+            cur = m_decl.end()
+            continue
+        break
+    return cur
 NBA_RE = re.compile(r"\b([A-Za-z_]\w*)(?:\s*\[[^\]\r\n]+\])*\s*<=\s*([^;]+);")
 CONST_VAL_RE = re.compile(
     r"^(?:'[01xXzZ]|\d+(?:'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+)?|\{\s*[^{}\r\n]+\s*\{\s*(?:'[01]|\d+'[bBdDhH][01]+)\s*\}\s*\})$"
@@ -31,7 +75,7 @@ def _is_reset_bridge_block(body_text):
     if not nbas:
         return False
     targets = {lhs for lhs, _ in nbas}
-    if not all(RESET_SIGNAL_RE.fullmatch(t) for t in targets):
+    if not all(V35_RESET_SIGNAL_RE.fullmatch(t) for t in targets):
         return False
     for lhs, raw_rhs in nbas:
         rhs = " ".join(raw_rhs.split())
@@ -75,7 +119,7 @@ def check(source):
                 continue
             if in_spans(opening.start(), sim_spans):
                 continue
-            head = code[opening.start():min(end, opening.start() + 160)]
+            head = code[opening.start():min(end, opening.start() + 240)]
             sm = SENS_RE.match(head)
             if not sm:
                 continue
@@ -86,15 +130,17 @@ def check(source):
                 body_text = code[opening.start() + sm.end():end]
                 if len(events) == 2 and _is_reset_bridge_block(body_text):
                     continue
-                for sig in events[1:]:
-                    if RESET_SIGNAL_RE.fullmatch(sig):
+                for sig in events:
+                    if not CLK_TAIL_RE.search(sig) and V35_RESET_SIGNAL_RE.fullmatch(sig):
                         async_uses[sig].append((opening.start(), opening.start() + sm.end()))
             else:
-                first_if = FIRST_IF_RE.search(code, opening.start() + sm.end(), min(end, opening.start() + sm.end() + 120))
+                body_start = opening.start() + sm.end()
+                if_pos = _skip_block_header(code, body_start, end)
+                first_if = FIRST_IF_RE.match(code, if_pos, end)
                 if first_if:
-                    rm = SOLE_RST_RE.fullmatch(first_if.group(1).strip())
-                    if rm:
-                        sync_uses[rm.group(1)].append((opening.start(), opening.start() + sm.end()))
+                    sig = first_if.group(1) or first_if.group(2) or first_if.group(3)
+                    if sig and not CLK_TAIL_RE.search(sig) and V35_RESET_SIGNAL_RE.fullmatch(sig):
+                        sync_uses[sig].append((opening.start(), opening.start() + sm.end()))
 
         for sig in sorted(set(async_uses) & set(sync_uses)):
             # 标记所有后出现冲突或少数派风格，确保违规块明确可定位

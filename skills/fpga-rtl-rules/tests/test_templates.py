@@ -222,7 +222,7 @@ class TemplateRulesTests(unittest.TestCase):
         from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
 
         self.assertEqual(len(CORE_RULES), 55)
-        self.assertEqual(len(HABITS_RULES), 41)
+        self.assertEqual(len(HABITS_RULES), 46)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')

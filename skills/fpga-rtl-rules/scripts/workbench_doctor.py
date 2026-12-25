@@ -538,10 +538,53 @@ def _extract_mcp_multiplier(tokens: list[str]) -> int | None:
     return None
 
 
+def _iter_tcl_commands(active: str):
+    """合并反斜杠续行与花括号/方括号跨行命令，并按顶层 ';' 拆分为独立 Tcl 命令。"""
+    joined = re.sub(r"\\\r?\n", " ", active)
+    square = 0
+    brace = 0
+    in_quote = False
+    escaped = False
+    buf = []
+    for ch in joined:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            escaped = True
+            continue
+        if ch == '"' and brace == 0:
+            in_quote = not in_quote
+            buf.append(ch)
+            continue
+        if not in_quote:
+            if ch == "{":
+                brace += 1
+            elif ch == "}":
+                brace = max(0, brace - 1)
+            elif brace == 0:
+                if ch == "[":
+                    square += 1
+                elif ch == "]":
+                    square = max(0, square - 1)
+                elif (ch == ";" or ch == "\n") and square == 0:
+                    cmd = "".join(buf).strip()
+                    if cmd:
+                        yield cmd
+                    buf = []
+                    continue
+        buf.append(" " if ch in "\r\n" else ch)
+    cmd = "".join(buf).strip()
+    if cmd:
+        yield cmd
+
+
 def _audit_xdc_multicycle_paths(active: str, rel_xdc: str, scope_label: str, issues):
     """按 (-from, -to, -through) 路径键逐条校验 set_multicycle_path -setup/-hold 配对及 -start/-end 一致性。"""
     groups = {}
-    for line in active.splitlines():
+    for line in _iter_tcl_commands(active):
         tokens = _split_tcl_tokens(line)
         if not tokens or tokens[0] != "set_multicycle_path":
             continue
@@ -625,13 +668,9 @@ def _extract_tcl_clock_names(expr: str) -> set[str]:
 
 def _classify_board_async_maxdelay(active: str) -> tuple[str, tuple[str, str] | None]:
     """区分板级 XDC 中确凿跨组覆盖的 TIMING-24（confirmed）与无法静态证明跨组的同文件共存（possible）。"""
-    joined = re.sub(r"\\\r?\n", " ", active)
     async_groups_list: list[list[set[str]]] = []
     max_delay_cmds: list[str] = []
-    for raw_line in joined.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
+    for line in _iter_tcl_commands(active):
         if re.search(r"\bset_clock_groups\b[^\n]*-async(?:hronous)?\b", line):
             tokens = _split_tcl_tokens(line)
             groups: list[set[str]] = []

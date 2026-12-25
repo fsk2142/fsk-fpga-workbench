@@ -16,7 +16,7 @@ CATEGORY = "naming"
 COVERAGE = "partial"
 
 DECLARATION = re.compile(
-    r"^[ \t]*(?:\(\*[^\r\n]*?\*\)[ \t]*)*"
+    r"^[ \t]*(?:\(\*(?:[^*\r\n]|\*(?!\)))*\*\)[ \t]*)*"
     r"(?:wire|logic|reg|bit)[ \t]+(?:(?:signed|unsigned)[ \t]+)?"
     r"(?P<width>(?:\[[^\]\r\n]+\][ \t]*)*)(?P<name>[A-Za-z_]\w*)[ \t]*(?:;|=(?!=))",
     re.M,
@@ -70,8 +70,8 @@ def check(source):
     clocked = set()
     copies = defaultdict(set)
     for opening, end in processes(source):
-        if end is None or (opening[1] != "always_ff" and not re.match(
-            r"\s*always\s*@\s*\(\s*(?:posedge|negedge)\b", opening[0]
+        if end is None or (opening[1] != "always_ff" and not re.search(
+            r"\balways\s*@\s*\(\s*(?:posedge|negedge)\b", opening[0]
         )):
             continue
         scope = bisect_right(units, opening.start())
@@ -105,6 +105,9 @@ def check(source):
         suffix = "_" + "r" * stage if control else "_d" if stage == 1 else f"_stage{stage}_d"
         target = stem + suffix
         if name != target:
+            # 单比特非数据 _d/_stageN_d 统一由 V22c 独占报告，避免 V22 与 V22c 重复告警
+            if control and re.search(r"(?:_stage\d+)?_d$", name):
+                continue
             upstream = next(iter(copies[scope, name]))
             yield Finding(*declaration.span("name"),
                           f"{name} 采样 {upstream}，属于第 {stage} 级{'控制信号' if control else '数据'}，应命名为 {target}。")

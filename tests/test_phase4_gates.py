@@ -697,6 +697,45 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
             self.assertFalse(any("path_ok" in m for m in d4_errs + d4_warns), d4_errs + d4_warns)
             self.assertTrue(any("path_m" in m and "TIMING-29" in m for m in d4_warns), d4_warns)
 
+            # Verify backslash-continuation and semicolon-separated MCP commands
+            mod_mcp_ext = make_module(sub, "m_mcp_ext")
+            (mod_mcp_ext / "synth" / "m_mcp_ext.xdc").write_text(
+                "create_clock -period 8.0 [get_ports i_clk]\n"
+                "set_multicycle_path -setup -end \\\n"
+                "    -from [get_pins cont_a] \\\n"
+                "    -to [get_pins cont_b] 3\n"
+                "set_multicycle_path -hold -start \\\n"
+                "    -from [get_pins cont_c] \\\n"
+                "    -to [get_pins cont_d] 2\n"
+                "set_multicycle_path -setup -from [get_pins semi_a] -to [get_pins semi_b] 3; "
+                "set_multicycle_path -hold -from [get_pins semi_a] -to [get_pins semi_b] 2\n"
+                "set_property -filter {NAME =~ *a[0-9*} [get_ports x]; "
+                "set_multicycle_path -setup -from [get_pins brace_a] -to [get_pins brace_b] 3\n",
+                encoding="utf-8",
+            )
+            rep_mcp_ext, _ = doctor_json(mod_mcp_ext)
+            d4_ext_errs = [i["message"] for i in rep_mcp_ext["issues"] if i["code"] == "D4" and i["severity"] == "ERROR"]
+            d4_ext_warns = [i["message"] for i in rep_mcp_ext["issues"] if i["code"] == "D4" and i["severity"] == "WARN"]
+            self.assertTrue(any("cont_a" in m and "cont_b" in m and "TIMING-29" in m for m in d4_ext_errs), d4_ext_errs)
+            self.assertFalse(any("未限定路径" in m for m in d4_ext_errs), d4_ext_errs)
+            self.assertFalse(any("semi_a" in m for m in d4_ext_errs + d4_ext_warns), d4_ext_errs + d4_ext_warns)
+            self.assertTrue(any("brace_a" in m and "brace_b" in m and "TIMING-29" in m for m in d4_ext_errs), d4_ext_errs)
+
+            # Verify multiline brace-wrapped set_clock_groups + cross-group set_max_delay is classified as confirmed
+            import workbench_doctor as doctor_mod
+
+            multiline_async = (
+                "set_clock_groups -asynchronous -group {\n"
+                "    clk_a clk_b\n"
+                "} -group {\n"
+                "    clk_c clk_d\n"
+                "}\n"
+                "set_max_delay -datapath_only -from [get_clocks clk_a] -to [get_clocks clk_c] 10.0\n"
+            )
+            status_ml, pair_ml = doctor_mod._classify_board_async_maxdelay(multiline_async)
+            self.assertEqual(status_ml, "confirmed", (status_ml, pair_ml))
+            self.assertEqual(pair_ml, ("clk_a", "clk_c"))
+
 
 class DownstreamSkillLinkTests(unittest.TestCase):
     def test_downstream_three_skill_reference_links_exist(self):

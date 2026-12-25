@@ -10,7 +10,7 @@ TITLE = "位宽强转禁止裸十进制字面量"
 CATEGORY = "construct"
 COVERAGE = "full"
 
-SIZE_CAST_BARE_DEC_RE = re.compile(r"\b([A-Za-z_]\w*)\s*'\s*\(\s*(\d+)\s*\)")
+SIZE_CAST_BARE_DEC_RE = re.compile(r"\b([A-Za-z_]\w*|[1-9]\d*)\s*'\s*\(\s*(\d+)\s*\)")
 TYPEDEF_START_RE = re.compile(r"\btypedef\b")
 IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\b")
 TYPE_CAST_NAMES = frozenset({

@@ -35,7 +35,8 @@ CORE_RULES = tuple(
 )
 HABITS_RULES = tuple(
     "P1 V9 V12 V14 V17 V20a V20b V21 V22 V22b V22c V23 V24 V26a V26b V27 V28 V29a V29b "
-    "V30a V30b V30c V30d V31 V32a V32b V33 V34 V35a V35b R09 R15 R16 R17 R18 R57 R65 F1 F2 O01 O02".split()
+    "V30a V30b V30c V30d V31 V32a V32b V33 V34 V35a V35b V35c "
+    "R09 R15 R16 R17 R18 R40a R40b R40c R40d R57 R65 F1 F2 O01 O02".split()
 )
 RULE_GROUPS = {
     "V16": ("V16a", "V16b"),
@@ -44,7 +45,8 @@ RULE_GROUPS = {
     "V29": ("V29a", "V29b"),
     "V30": ("V30a", "V30b", "V30c", "V30d"),
     "V32": ("V32a", "V32b"),
-    "V35": ("V35a", "V35b"),
+    "V35": ("V35a", "V35b", "V35c"),
+    "R40": ("R40a", "R40b", "R40c", "R40d"),
 }
 WAIVABLE_RULES = frozenset(HABITS_RULES)
 

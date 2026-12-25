@@ -9,7 +9,7 @@
 - 7 系列无 `BUFGCE_DIV`：局部整数分频用 `BUFR` 或共用同 MMCM 的多路 `BUFG`，禁止对同步分频时钟误设异步时钟组（防 `TIMING-47`）。
 - 无毛刺动态时钟切换：必须使用 `BUFGMUX`/`BUFGCTRL` 并配套 `set_clock_groups -physically_exclusive`（UG903 说明与 `-logically_exclusive` 等效）。
 - 整域低功耗关闭：在源头通过 `BUFGCE` 时钟使能端（或在 ASIC/可测性子系统中经专用 ICG 单元并接入扫描旁路使能 `scan_en`）关断，优于向海量触发器广播 CE 信号（AMD CLK-3/CLK-5）；禁止在业务 RTL `assign` 或 `always_comb` 中用组合逻辑门控/反相时钟（`V32a`）。
-- 同一模块对同一复位信号统一同步或异步复位（`V35a`），同一 `always_ff` 禁止挂接多个异步置位/复位事件（`V35b`）。
+- 同一模块对同一复位信号统一同步或异步复位（`V35a`），同一 `always_ff` 禁止挂接多个异步置位/复位事件（`V35b`），复位低/高有效后缀与敏感沿及条件极性须保持一致（`V35c`）。
 
 | 资源/场景 | 推荐实现 | 禁止做法 |
 | --- | --- | --- |

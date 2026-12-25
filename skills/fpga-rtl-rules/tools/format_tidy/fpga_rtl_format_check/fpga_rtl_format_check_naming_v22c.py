@@ -36,29 +36,45 @@ def _is_axis_sideband(name, upstreams):
 
 def check(source):
     """拦截非打拍寄存器滥用 _d/_stageN_d 后缀（FSK 单一语义口径）。"""
-    units, comb_assign, comb_proc, clocked_writes = _collect_signal_drives(source)
+    units, comb_assign, comb_proc, clocked_writes, unpacked_arrays = _collect_signal_drives(source)
     for declaration in DECLARATION.finditer(source.code):
         name = declaration["name"]
         if not D_SUFFIX_RE.search(name):
             continue
         scope = bisect_right(units, declaration.start("name"))
-        if (scope, name) not in clocked_writes:
-            if (scope, name) in comb_assign:
+        has_clocked = (scope, name) in clocked_writes
+        if (scope, name) in comb_assign:
+            if has_clocked:
+                yield Finding(
+                    *declaration.span("name"),
+                    f"`{name}` 同时存在时序赋值与组合 assign 驱动（多驱动冲突），非纯数据打拍寄存器，禁止使用 `_d` 后缀，请排查多驱动并改用裸语义名。",
+                )
+            else:
                 yield Finding(
                     *declaration.span("name"),
                     f"`{name}` 由组合 assign 驱动而非数据打拍寄存器，禁止使用 `_d` 后缀，请改用裸语义名。",
                 )
-            elif (scope, name) in comb_proc:
+            continue
+        if (scope, name) in comb_proc:
+            if has_clocked:
+                yield Finding(
+                    *declaration.span("name"),
+                    f"`{name}` 同时存在时序赋值与组合过程驱动（多驱动冲突），非纯数据打拍寄存器，禁止使用 `_d` 后缀，请排查多驱动并改用裸语义名。",
+                )
+            else:
                 yield Finding(
                     *declaration.span("name"),
                     f"`{name}` 在组合过程中赋值而非数据打拍寄存器，禁止使用 `_d` 后缀，请改用裸语义名。",
                 )
             continue
+        if not has_clocked:
+            continue
 
         entries = clocked_writes[scope, name]
+        scope_arrays = unpacked_arrays.get(scope)
         kinds = defaultdict(list)
         for lhs_text, rhs in entries:
-            kind, detail = _classify_write(name, lhs_text, rhs)
+            kind, detail = _classify_write(name, lhs_text, rhs, unpacked_arrays=scope_arrays)
             kinds[kind].append(detail)
 
         if kinds["next_state"]:
@@ -93,9 +109,16 @@ def check(source):
 
         if is_single_bit and not is_data_stem:
             if not _is_axis_sideband(name, upstreams):
+                m_st = re.search(r"_stage(\d+)_d$", name)
+                if m_st and int(m_st.group(1)) == 2:
+                    suggest_suf = "`_rr` 后缀"
+                elif m_st and int(m_st.group(1)) > 2:
+                    suggest_suf = "多位移位寄存器 `_r`"
+                else:
+                    suggest_suf = "`_r` 后缀"
                 yield Finding(
                     *declaration.span("name"),
-                    f"单比特非数据信号 `{name}` 采样 `{upstreams[0]}`，控制打拍请改用 `_r` 后缀，"
+                    f"单比特非数据信号 `{name}` 采样 `{upstreams[0]}`，控制打拍请改用 {suggest_suf}，"
                     "若为独立寄存器请使用裸语义名。",
                 )
             continue

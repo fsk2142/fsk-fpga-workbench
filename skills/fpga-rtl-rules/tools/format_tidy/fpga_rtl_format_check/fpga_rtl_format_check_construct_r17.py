@@ -4,7 +4,7 @@
 import re
 
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_common.layout import processes, read_list
+from fpga_rtl_format_common.layout import generate_branches, processes, scan_statement_end
 
 
 RULE_ID = "R17"
@@ -14,39 +14,31 @@ COVERAGE = "partial"
 
 
 def check(source):
-    """检查显式生成区内的条件、循环和 else 分支名称。"""
-    always_ranges = {opening.start(): stop for opening, stop in processes(source) if stop is not None}
-    subprogram_ranges = [
-        (item.start(), item.end())
-        for item in re.finditer(r"(?ms)^[ \t]*(function|task)\b.*?\bend\1\b", source.code)
-    ]
+    """检查显式/隐式生成区内的条件、循环、else 和 case 分支名称。"""
+    located_starts = {opening.start() for opening, stop in processes(source) if stop is not None}
+    for m_init in re.finditer(r"(?m)^[ \t]*(?:initial|final)\b", source.code):
+        if scan_statement_end(source.code, m_init.end()) is not None:
+            located_starts.add(m_init.start())
+    uncertain_gen_ranges = []
     for generation in re.finditer(r"(?ms)^[ \t]*generate\b(.*?)^[ \t]*endgenerate\b", source.code):
         body = source.code[generation.start(1):generation.end(1)]
         process_starts = re.finditer(r"(?m)^[ \t]*(?:always(?:_ff|_comb|_latch)?|initial|final)\b", body)
         unknown = next((generation.start(1) + item.start() for item in process_starts
-                        if generation.start(1) + item.start() not in always_ranges), None)
+                        if generation.start(1) + item.start() not in located_starts), None)
         if unknown is not None:
+            uncertain_gen_ranges.append((generation.start(), generation.end()))
             yield source.uncertain("生成区含边界未定位的过程体，需复核生成块名称。", unknown)
+
+    for in_explicit, b_span, label, _, uncertain_pos in generate_branches(source):
+        if uncertain_pos is not None:
+            if not any(a <= uncertain_pos < b for a, b in uncertain_gen_ranges):
+                yield source.uncertain("生成分支条件的括号无法配对。", uncertain_pos)
             continue
-        scopes = [*always_ranges.items(), *subprogram_ranges]
-        control_pattern = (
-            r"(?m)^[ \t]*(?:end[ \t]+)?(?:else[ \t]+)?(?:if|for)\s*\("
-            r"|^[ \t]*(?:end[ \t]+)?else[ \t]+(?=begin\b)"
-        )
-        for control in re.finditer(control_pattern, body):
-            start = generation.start(1) + control.start()
-            if any(a <= start <= b for a, b in scopes):
-                continue
-            body_start = generation.start(1) + control.end()
-            if control[0].endswith("("):
-                close, _ = read_list(source.code, body_start-1, allow_semicolon=True)
-                if close is None or close >= generation.end(1):
-                    yield source.uncertain("生成分支条件的括号无法配对。", start)
-                    continue
-                body_start = close+1
-            block = re.match(r"\s*(begin)\b(?:[ \t]*:[ \t]*\w+)?", source.code[body_start:generation.end(1)])
-            if block and ":" not in block[0]:
-                yield Finding(body_start+block.start(1), body_start+block.end(1), "显式生成分支需要 begin : 名称。")
+        if b_span is None or any(a <= b_span[0] < b for a, b in uncertain_gen_ranges):
+            continue
+        if label is None:
+            msg = "显式生成分支需要 begin : 名称。" if in_explicit else "生成分支需要 begin : 名称。"
+            yield Finding(b_span[0], b_span[1], msg)
 
 
 if __name__ == "__main__":

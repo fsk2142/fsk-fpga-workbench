@@ -712,30 +712,50 @@ def instances(source, *, code=None):
     if code is None:
         code = source.code
     excluded = {"module", "interface", "program", "function", "task", "property", "sequence",
+                "modport", "checker", "primitive", "covergroup", "clocking", "package",
+                "class", "extern", "typedef",
                 "return", "assert", "assume", "cover", "restrict", "else", "begin", "end",
                 "if", "case", "casez", "casex", "for", "foreach", "while", "repeat", "with",
                 "always", "always_ff", "always_comb", "always_latch", "assign", "initial",
                 "and", "or", "not", "xor", "xnor", "nand", "nor", "buf", "tran", "cmos"}
-    for match in re.finditer(r"^[ \t]*(\w+)[ \t]+(?:(#)[ \t]*|(\w+)[ \t]*)\(", code, re.M):
+    for match in re.finditer(r"^[ \t]*(\w+)[ \t]+(?:(#)[ \t]*|(\w+)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*)\(", code, re.M):
         if match[1] in excluded:
             continue
         opening = match.end() - 1
         closing, items = read_list(code, opening)
         if closing is None:
             continue
-        panels = []
+        param_panels = []
         if match[2]:
-            instance = re.match(r"[ \t\r\n]*(\w+)[ \t]*\(", code[closing+1:])
+            instance = re.match(r"[ \t\r\n]*(\w+)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*\(", code[closing+1:])
             if not instance:
                 continue
-            panels.append((opening, closing, "parameter", items))
+            param_panels.append((opening, closing, "parameter", items))
             opening = closing + instance.end()
             closing, items = read_list(code, opening)
             if closing is None:
                 continue
-        if re.match(r"[ \t\r\n]*;", code[closing+1:]):
-            panels.append((opening, closing, "port", items))
-            yield match.start(), panels
+        chain = [(opening, closing, items)]
+        cur_close = closing
+        while m_comma := re.match(
+            r"[ \t\r\n]*,[ \t\r\n]*(\w+)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*\(",
+            code[cur_close + 1:],
+        ):
+            next_open = cur_close + m_comma.end()
+            next_close, next_items = read_list(code, next_open)
+            if next_close is None:
+                chain = []
+                break
+            chain.append((next_open, next_close, next_items))
+            cur_close = next_close
+        if chain and re.match(r"[ \t\r\n]*;", code[cur_close + 1:]):
+            for idx, (p_open, p_close, p_items) in enumerate(chain):
+                panels = (
+                    [*param_panels, (p_open, p_close, "port", p_items)]
+                    if idx == 0
+                    else [(p_open, p_close, "port", p_items)]
+                )
+                yield match.start(), panels
 
 
 def instance_lists(source):
@@ -744,44 +764,439 @@ def instance_lists(source):
         yield from panels
 
 
+_DET_ATTR = r"\(\*(?:[^*\r\n]|\*(?!\)))*\*\)"
+_PROC_HEAD_RE = re.compile(rf"^[ \t]*(?:{_DET_ATTR}[ \t]*)*(always(?:_ff|_comb|_latch)?)\b", re.M)
+_PROC_OPEN_MATCH_RE = re.compile(rf"[ \t]*(?:{_DET_ATTR}[ \t]*)*(always(?:_ff|_comb|_latch)?)\b[\s\S]*")
+_STMT_STOP_RE = re.compile(r"(?:endmodule|endinterface|endpackage|always(?:_ff|_comb|_latch)?)\b")
+_STMT_BLOCK_TOK_RE = re.compile(r"\b(?:begin|end|endmodule|endinterface|always(?:_ff|_comb|_latch)?)\b")
+_STMT_CASE_TOK_RE = re.compile(r"\b(?:case[xz]?|endcase|endmodule|endinterface|always(?:_ff|_comb|_latch)?)\b")
+_STMT_IF_RE = re.compile(r"(?:(?:unique0?|priority)\s+)?if\s*\(")
+_STMT_CASE_RE = re.compile(r"(?:(?:unique0?|priority)\s+)?case[xz]?\b")
+_STMT_LOOP_RE = re.compile(r"(?:(?:for|foreach|while|repeat)\s*\(|forever\b)")
+
+
+def scan_statement_end(code, pos, limit=None, depth=0):
+    """定位单条 SV 语句（含 begin..end / case..endcase / if..else / for）的结束下标（开区间）。"""
+    if limit is None:
+        limit = len(code)
+    if depth > 24 or pos >= limit:
+        return None
+    while pos < limit and code[pos] in " \t\r\n":
+        pos += 1
+    if pos >= limit:
+        return None
+    if _STMT_STOP_RE.match(code, pos, limit):
+        return None
+    if m_begin := re.match(r"begin\b", code[pos:limit]):
+        nest = 1
+        for tok in _STMT_BLOCK_TOK_RE.finditer(code, pos + m_begin.end(), limit):
+            word = tok.group(0)
+            if word not in {"begin", "end"}:
+                return None
+            nest += 1 if word == "begin" else -1
+            if nest == 0:
+                return tok.end()
+        return None
+    if m_case := _STMT_CASE_RE.match(code, pos, limit):
+        nest = 1
+        for tok in _STMT_CASE_TOK_RE.finditer(code, m_case.end(), limit):
+            word = tok.group(0)
+            if word == "endcase":
+                nest -= 1
+                if nest == 0:
+                    return tok.end()
+            elif word.startswith("case"):
+                nest += 1
+            else:
+                return None
+        return None
+    if m_if := _STMT_IF_RE.match(code, pos, limit):
+        close, _ = read_list(code, m_if.end() - 1)
+        if close is None or close >= limit:
+            return None
+        t_end = scan_statement_end(code, close + 1, limit, depth + 1)
+        if t_end is None:
+            return None
+        if m_else := re.match(r"\s*else\b", code[t_end:limit]):
+            return scan_statement_end(code, t_end + m_else.end(), limit, depth + 1)
+        return t_end
+    if m_loop := _STMT_LOOP_RE.match(code, pos, limit):
+        if m_loop.group(0).endswith("("):
+            close, _ = read_list(code, m_loop.end() - 1, allow_semicolon=True)
+            if close is None or close >= limit:
+                return None
+            return scan_statement_end(code, close + 1, limit, depth + 1)
+        return scan_statement_end(code, m_loop.end(), limit, depth + 1)
+    semi = code.find(";", pos, limit)
+    if semi == -1:
+        return None
+    if _STMT_STOP_RE.search(code, pos, semi):
+        return None
+    return semi + 1
+
+
+_scan_statement_end = scan_statement_end
+
+
+def _scan_assertion_end(code, pos, limit=None):
+    """定位 assert/assume/cover/restrict 完整语句（含 property/sequence 括号及可选 pass/else 动作块）的结束下标。"""
+    if limit is None:
+        limit = len(code)
+    p = pos
+    while p < limit:
+        m_skip = re.match(r"\s+(?:(?:property|sequence|final)\b|#\s*0\b)?", code[p:limit])
+        if m_skip and m_skip.end() > 0:
+            p += m_skip.end()
+            if code[p:p + 1] == "(":
+                break
+            if re.match(r"(?:property|sequence|final)\b|#\s*0\b", code[p:limit]):
+                continue
+        break
+    while p < limit and code[p] in " \t\r\n":
+        p += 1
+    if p >= limit:
+        return None
+    if code[p] == "(":
+        close, _ = read_list(code, p, allow_semicolon=True)
+        if close is None or close >= limit:
+            return None
+        p = close + 1
+    else:
+        return scan_statement_end(code, pos, limit)
+    while p < limit and code[p] in " \t\r\n":
+        p += 1
+    if p >= limit:
+        return None
+    if code[p] == ";":
+        return p + 1
+    if m_else := re.match(r"else\b", code[p:limit]):
+        return scan_statement_end(code, p + m_else.end(), limit)
+    pass_end = scan_statement_end(code, p, limit)
+    if pass_end is None:
+        return None
+    if m_else := re.match(r"\s*else\b", code[pass_end:limit]):
+        return scan_statement_end(code, pass_end + m_else.end(), limit)
+    return pass_end
+
+
 def processes(source):
-    """读取有明确 begin/end 且无条件编译交界的过程块。"""
-    for opening in re.finditer(r"^[ \t]*(always(?:_ff|_comb|_latch)?)\b[^;\r\n]*?\bbegin\b", source.code, re.M):
-        depth = 1
-        boundary = None
-        for token in re.finditer(r"\b(?:begin|end|endmodule|always(?:_ff|_comb|_latch)?)\b", source.code[opening.end():]):
-            if token[0] not in {"begin", "end"}:
-                break
-            depth += 1 if token[0] == "begin" else -1
-            if depth == 0:
-                boundary = opening.end()+token.start()
-                break
-        if boundary is not None and any(opening.start()<m.start()<boundary for m in source.regions if m.lastgroup=="directive"):
+    """读取有明确 begin/end 或单语句边界且无条件编译交界的过程块。"""
+    code = source.code
+    code_len = len(code)
+    directives = [m.start() for m in source.regions if m.lastgroup == "directive"]
+    for head_match in _PROC_HEAD_RE.finditer(code):
+        cursor = head_match.end()
+        if m_at := re.match(r"[ \t\r\n]*@[ \t\r\n]*", code[cursor:]):
+            after_at = cursor + m_at.end()
+            if after_at < code_len and code[after_at] == "(":
+                close, _ = read_list(code, after_at)
+                if close is None:
+                    continue
+                cursor = close + 1
+            elif after_at < code_len and code[after_at] == "*":
+                cursor = after_at + 1
+            else:
+                continue
+        m_begin = re.match(r"[ \t\r\n]*begin\b", code[cursor:])
+        if m_begin:
+            open_end = cursor + m_begin.end()
+            opening = _PROC_OPEN_MATCH_RE.match(code, head_match.start(), open_end)
+            if opening is None:
+                continue
+            depth = 1
+            boundary = None
+            for token in _STMT_BLOCK_TOK_RE.finditer(code, opening.end()):
+                word = token[0]
+                if word not in {"begin", "end"}:
+                    break
+                depth += 1 if word == "begin" else -1
+                if depth == 0:
+                    boundary = token.start()
+                    break
+        else:
+            opening = _PROC_OPEN_MATCH_RE.match(code, head_match.start(), cursor)
+            if opening is None:
+                continue
+            boundary = scan_statement_end(code, cursor, code_len)
+        if boundary is not None and any(opening.start() < pos < boundary for pos in directives):
             boundary = None
         yield opening, boundary
 
 
-def writes(source, opening, boundary):
-    """识别普通行首左值、运算符和简单的过程局部声明。"""
-    body = source.code[opening.end():boundary]
-    events = re.compile(
-        r"^[ \t]*(?:(?:automatic|static)[ \t]+)?(?:logic|reg|bit|int|integer|byte|shortint|longint)\b"
-        r"[ \t]+(?:(?:signed|unsigned)[ \t]+)?(?:\[[^\]\r\n]+\][ \t]*)*"
-        r"(?P<local>[A-Za-z_]\w*)[ \t]*(?:=|;)"
-        r"|^[ \t]*(?:(?:[A-Za-z_]\w*|\d+'[bBoOdDhH][\da-fA-F_xXzZ?]+)[ \t]*:[ \t]*)?"
-        r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*(?P<op><=|=(?!=))"
-        r"|\b(?P<scope>begin|end)\b", re.M
+def _structural_process_end(code, opening):
+    """在含条件编译指令的未配对过程上估算其结构闭合位置，避免整模块静音后续隐式 generate。"""
+    if re.search(r"\bbegin\s*$", opening[0]):
+        nest = 1
+        for token in _STMT_BLOCK_TOK_RE.finditer(code, opening.end()):
+            word = token[0]
+            if word not in {"begin", "end"}:
+                return token.start()
+            nest += 1 if word == "begin" else -1
+            if nest == 0:
+                return token.end()
+        return len(code)
+    end = scan_statement_end(code, opening.end())
+    if end is not None:
+        return end
+    m_stop = re.search(r"\b(?:always(?:_ff|_comb|_latch)?|endmodule|endinterface|endgenerate)\b", code[opening.end():])
+    return opening.end() + m_stop.start() if m_stop else len(code)
+
+
+def generate_branches(source):
+    """枚举显式/隐式 generate 的 if/else/for/case 分支。
+
+    返回列表元素：(in_explicit_gen, begin_span, label_name_or_None, label_span_or_None, uncertain_pos_or_None)
+    """
+    code = source.code
+    excluded_scopes = []
+    for opening, stop in processes(source):
+        if stop is not None:
+            excluded_scopes.append((opening.start(), stop))
+        else:
+            approx_end = _structural_process_end(code, opening)
+            excluded_scopes.append((opening.start(), approx_end))
+    for m_init in re.finditer(r"(?m)^[ \t]*(?:initial|final)\b", code):
+        end = scan_statement_end(code, m_init.end())
+        if end is not None:
+            excluded_scopes.append((m_init.start(), end))
+    for m_assert in re.finditer(
+        r"(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t]*:[ \t]*)?(?:assert|assume|cover|restrict)\b",
+        code,
+    ):
+        end = _scan_assertion_end(code, m_assert.end())
+        if end is not None:
+            excluded_scopes.append((m_assert.start(), end))
+    for item in re.finditer(
+        rf"(?ms)^[ \t]*(?:{_DET_ATTR}\s*)*(?:(?:virtual|local|protected|pure[ \t]+virtual|automatic|static)[ \t]+)*(?:(function|task|class|property|sequence|clocking|specify)\b.*?\bend\1\b|covergroup\b.*?\bendgroup\b)",
+        code,
+    ):
+        excluded_scopes.append((item.start(), item.end()))
+
+    def _in_excluded(pos):
+        return any(a <= pos < b for a, b in excluded_scopes)
+
+    opt_attr = rf"(?:{_DET_ATTR}[ \t]*)*"
+    explicit_gens = [
+        (m.start(), m.end(), m.start(1), m.end(1))
+        for m in re.finditer(rf"(?ms)^[ \t]*{opt_attr}generate\b(.*?)^[ \t]*endgenerate\b", code)
+        if not _in_excluded(m.start())
+    ]
+
+    def _explicit_gen_range(pos):
+        for g_start, g_end, b_start, b_end in explicit_gens:
+            if g_start <= pos < g_end:
+                return (b_start, b_end)
+        return None
+
+    results = []
+    seen_begins = set()
+    control_pattern = (
+        rf"(?m)^[ \t]*{opt_attr}(?:(?:generate|end)[ \t]+{opt_attr})?(?:else[ \t]+{opt_attr})?(?:if|for)\s*\("
+        rf"|^[ \t]*{opt_attr}(?:end[ \t]+{opt_attr})?else[ \t\r\n]+(?=begin\b)"
     )
+    block_re = re.compile(r"\s*(begin)\b(?:[ \t]*:[ \t]*([A-Za-z_]\w*))?")
+
+    for control in re.finditer(control_pattern, code):
+        start = control.start()
+        if _in_excluded(start):
+            continue
+        gen_range = _explicit_gen_range(start)
+        in_explicit = gen_range is not None
+        limit = gen_range[1] if in_explicit else len(code)
+        body_start = control.end()
+        is_cond_or_loop = control[0].endswith("(")
+        if is_cond_or_loop:
+            close, _ = read_list(code, body_start - 1, allow_semicolon=True)
+            if close is None or close >= limit:
+                if in_explicit:
+                    results.append((True, None, None, None, start))
+                continue
+            body_start = close + 1
+        m_blk = block_re.match(code, body_start, limit)
+        if not m_blk:
+            if is_cond_or_loop:
+                b_span = (start, body_start)
+                if b_span not in seen_begins:
+                    seen_begins.add(b_span)
+                    results.append((in_explicit, b_span, None, None, None))
+            continue
+        b_span = m_blk.span(1)
+        if b_span in seen_begins:
+            continue
+        seen_begins.add(b_span)
+        label = m_blk.group(2)
+        l_span = m_blk.span(2) if label is not None else None
+        results.append((in_explicit, b_span, label, l_span, None))
+
+    case_head_re = re.compile(rf"(?m)^[ \t]*{opt_attr}(?:generate[ \t]+{opt_attr})?case\s*\(")
+    case_item_re = re.compile(
+        r"(?m)^[ \t]*((?:default|[^:\r\n;]+?))[ \t]*:[ \t]*(?:(?:\r?\n[ \t]*)?(begin)\b(?:[ \t]*:[ \t]*([A-Za-z_]\w*))?)?"
+    )
+    case_non_label_re = re.compile(
+        r"\b(?:begin|end|assign|always(?:_ff|_comb|_latch)?|if|else|for|case[xz]?|logic|wire|reg|bit|localparam|parameter|assert|assume|cover|restrict)\b"
+    )
+    case_tok_re = re.compile(r"\b(?:case[xz]?|endcase)\b")
+    for m_case in case_head_re.finditer(code):
+        start = m_case.start()
+        if _in_excluded(start):
+            continue
+        gen_range = _explicit_gen_range(start)
+        in_explicit = gen_range is not None
+        limit = gen_range[1] if in_explicit else len(code)
+        close, _ = read_list(code, m_case.end() - 1)
+        if close is None or close >= limit:
+            if in_explicit:
+                results.append((True, None, None, None, start))
+            continue
+        body_start = close + 1
+        nest = 1
+        body_end = None
+        for tok in case_tok_re.finditer(code, body_start, limit):
+            if tok[0] == "endcase":
+                nest -= 1
+                if nest == 0:
+                    body_end = tok.start()
+                    break
+            else:
+                nest += 1
+        if body_end is None:
+            continue
+        for bm in case_item_re.finditer(code, body_start, body_end):
+            if _in_excluded(bm.start()):
+                continue
+            item_lhs = bm.group(1)
+            if case_non_label_re.search(item_lhs) or "?" in item_lhs or "=" in item_lhs or "[" in item_lhs:
+                continue
+            if bm.group(2) is not None:
+                b_span = bm.span(2)
+                if b_span in seen_begins:
+                    continue
+                seen_begins.add(b_span)
+                label = bm.group(3)
+                l_span = bm.span(3) if label is not None else None
+                results.append((in_explicit, b_span, label, l_span, None))
+            else:
+                next_pos = bm.end()
+                while next_pos < body_end and code[next_pos] in " \t\r\n":
+                    next_pos += 1
+                if next_pos < body_end:
+                    nxt = code[next_pos:body_end]
+                    if nxt[0] != ";" and not re.match(r"(?:begin|endcase)\b", nxt):
+                        b_span = (bm.start(1), bm.end())
+                        if b_span not in seen_begins:
+                            seen_begins.add(b_span)
+                            results.append((in_explicit, b_span, None, None, None))
+
+    results.sort(key=lambda item: item[1][0] if item[1] is not None else (item[4] or 0))
+    return results
+
+
+_WRITE_ATTR_RE = re.compile(_DET_ATTR)
+_WRITE_LABEL_TAIL_RE = re.compile(r"\s*:\s*[A-Za-z_]\w*")
+_WRITE_BEGIN_RE = re.compile(r"begin\b")
+_WRITE_END_RE = re.compile(r"end\b")
+_WRITE_ENDCASE_RE = re.compile(r"endcase\b")
+_WRITE_COND_LOOP_RE = re.compile(r"(?:(?:unique0?|priority)\s+)?(?:if|for|foreach|while|repeat)\s*\(")
+_WRITE_CASE_HEAD_RE = re.compile(r"(?:(?:unique0?|priority)\s+)?case[xz]?\s*\(")
+_WRITE_KW_SKIP_RE = re.compile(r"(?:else|forever)\b")
+_WRITE_LOCAL_RE = re.compile(
+    r"(?:(?:automatic|static|const|var)\s+)*(?:logic|reg|bit|int|integer|byte|shortint|longint)\b"
+    r"\s+(?:(?:signed|unsigned)\s+)?(?:\[[^\]\r\n]+\]\s*)*"
+    r"(?P<local>[A-Za-z_]\w*)(?=\s*(?:=|;|,))"
+)
+_WRITE_CASE_ITEM_RE = re.compile(
+    r"(?:default|\{[^{};=?\r\n]+\}|[^;=?:()\r\n]+?)[ \t]*:(?!=)"
+)
+_WRITE_CASE_NON_LABEL_RE = re.compile(
+    r"\b(?:begin|end|endcase|if|else|for|foreach|while|repeat|forever|case[xz]?|assign|return)\b"
+)
+_WRITE_ASSIGN_RE = re.compile(
+    r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*(?P<op><=|=(?!=))"
+)
+
+
+def _advance_stmt_tail(body, pos, n):
+    """从普通语句或赋值 RHS 线性推进至分号（跳过括号内分号，不越过未闭合 end/endcase）。"""
+    paren = 0
+    i = pos
+    while i < n:
+        ch = body[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren > 0:
+                paren -= 1
+        elif ch == ";" and paren == 0:
+            return i + 1
+        elif paren == 0 and ch == "e" and (i == pos or not (body[i - 1].isalnum() or body[i - 1] == "_")):
+            if _WRITE_END_RE.match(body, i) or _WRITE_ENDCASE_RE.match(body, i):
+                return i
+        i += 1
+    return n
+
+
+def writes(source, opening, boundary):
+    """语句级线性扫描过程体内的左值赋值、运算符与局部声明（支持单行 begin/case/多赋值/嵌套括号条件，兼容 Python 3.10+）。"""
+    body = source.code[opening.end():boundary]
+    n = len(body)
     scopes = [set()]
-    for match in events.finditer(body):
-        if match["scope"] == "begin":
+    pos = 0
+    if m_lbl := _WRITE_LABEL_TAIL_RE.match(body, pos):
+        pos = m_lbl.end()
+    while pos < n:
+        while pos < n and body[pos] in " \t\r\n;":
+            pos += 1
+        if pos >= n:
+            break
+        if m_attr := _WRITE_ATTR_RE.match(body, pos):
+            pos = m_attr.end()
+            continue
+        if m_beg := _WRITE_BEGIN_RE.match(body, pos):
             scopes.append(set())
-        elif match["scope"] == "end":
+            pos = m_beg.end()
+            if m_lbl := _WRITE_LABEL_TAIL_RE.match(body, pos):
+                pos = m_lbl.end()
+            continue
+        if m_end := _WRITE_END_RE.match(body, pos):
             if len(scopes) > 1:
                 scopes.pop()
-        elif match["local"]:
-            scopes[-1].add(match["local"])
-        else:
-            name = match["target"]
-            yield (name, match["op"], opening.end() + match.start("target"),
-                   opening.end() + match.end("op"), any(name in scope for scope in scopes))
+            pos = m_end.end()
+            if m_lbl := _WRITE_LABEL_TAIL_RE.match(body, pos):
+                pos = m_lbl.end()
+            continue
+        if m_ec := _WRITE_ENDCASE_RE.match(body, pos):
+            pos = m_ec.end()
+            continue
+        if m_cl := _WRITE_COND_LOOP_RE.match(body, pos):
+            close, _ = read_list(body, m_cl.end() - 1, allow_semicolon=True)
+            pos = (close + 1) if close is not None else m_cl.end()
+            continue
+        if m_cs := _WRITE_CASE_HEAD_RE.match(body, pos):
+            close, _ = read_list(body, m_cs.end() - 1)
+            pos = (close + 1) if close is not None else m_cs.end()
+            continue
+        if m_kw := _WRITE_KW_SKIP_RE.match(body, pos):
+            pos = m_kw.end()
+            continue
+        if m_loc := _WRITE_LOCAL_RE.match(body, pos):
+            scopes[-1].add(m_loc["local"])
+            pos = _advance_stmt_tail(body, m_loc.end(), n)
+            continue
+        if m_assign := _WRITE_ASSIGN_RE.match(body, pos):
+            name = m_assign["target"]
+            yield (
+                name,
+                m_assign["op"],
+                opening.end() + m_assign.start("target"),
+                opening.end() + m_assign.end("op"),
+                any(name in scope for scope in scopes),
+            )
+            pos = _advance_stmt_tail(body, m_assign.end(), n)
+            continue
+        if m_ci := _WRITE_CASE_ITEM_RE.match(body, pos):
+            lhs_lbl = m_ci.group(0)[:-1]
+            if not _WRITE_CASE_NON_LABEL_RE.search(lhs_lbl):
+                pos = m_ci.end()
+                continue
+        next_pos = _advance_stmt_tail(body, pos, n)
+        pos = next_pos if next_pos > pos else pos + 1
