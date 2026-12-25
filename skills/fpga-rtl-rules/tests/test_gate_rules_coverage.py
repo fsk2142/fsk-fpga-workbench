@@ -355,22 +355,30 @@ class GateRuleCoverageTests(unittest.TestCase):
             "module demo;\n"
             "logic [7:0] cnt_d;\n"
             "logic [7:0] mem_d;\n"
+            "logic req_d;\n"
             "always_ff @( posedge i_clk ) begin\n"
             "    cnt_d <= cnt_d + 8'd1;\n"
             "end\n"
             "always_ff @( posedge i_clk ) begin\n"
             "    mem_d <= mem[addr];\n"
             "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    req_d <= i_req;\n"
+            "end\n"
             "endmodule\n"
         )
         res_c_bad = self._inspect("V22c", v22c_bad)
-        self.assertEqual(len(res_c_bad["findings"]), 2, res_c_bad)
+        self.assertEqual(len(res_c_bad["findings"]), 3, res_c_bad)
 
         v22c_good = HDR + (
             "module demo;\n"
             "logic [31:0] data_d;\n"
             "logic [31:0] s_aw_addr_d;\n"
             "logic [1:0] learn_idx_d;\n"
+            "logic [3:0] data_nib_d;\n"
+            "logic [ROW_LW-1:0] addr_d;\n"
+            "logic [7:0] byte_d;\n"
+            "logic last_d;\n"
             "always_ff @( posedge i_clk ) begin\n"
             "    if (!i_rst_n) data_d <= '0;\n"
             "    else if (i_en) data_d <= i_data;\n"
@@ -382,21 +390,39 @@ class GateRuleCoverageTests(unittest.TestCase):
             "    if (!i_rst_n) learn_idx_d <= IDX_W'(0);\n"
             "    else learn_idx_d <= learn_idx;\n"
             "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    data_nib_d <= i_data_nib[3:0];\n"
+            "    addr_d <= i_addr[ROW_LW-1:0];\n"
+            "    byte_d <= i_byte[lane*8 +: 8];\n"
+            "    last_d <= s_axis_tlast;\n"
+            "end\n"
             "endmodule\n"
         )
         self.assertEqual(self._inspect("V22c", v22c_good)["findings"], [])
 
+        # V22b constant-index slice on 1-bit control signal passes
+        v22b_const_idx = HDR + (
+            "module demo;\n"
+            "logic rst_r;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    rst_r <= i_rst[STAGES_SAFE-1];\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V22b", v22b_const_idx)["findings"], [])
+
     def test_v32a_comb_invert_and_v35a_v35b_reset_rules_and_vendor_noise_downgrade(self):
-        # V32a: clock inversion & always_comb gating
+        # V32a: clock inversion, always_comb gating (block & single-line)
         v32a_code = HDR + (
             "module demo;\n"
             "assign inv_clk = ~i_clk;\n"
             "always_comb begin\n"
             "    gate_clk = i_clk & i_en;\n"
             "end\n"
+            "always_comb one_clk = i_clk & i_sel;\n"
             "endmodule\n"
         )
-        self.assertEqual(len(self._inspect("V32a", v32a_code)["findings"]), 2)
+        self.assertEqual(len(self._inspect("V32a", v32a_code)["findings"]), 3)
 
         # V35a: mixed sync and async reset on same reset signal in one module
         v35a_bad = HDR + (

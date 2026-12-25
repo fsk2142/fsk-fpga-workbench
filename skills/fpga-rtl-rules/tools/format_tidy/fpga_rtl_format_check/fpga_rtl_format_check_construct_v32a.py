@@ -13,7 +13,10 @@ COVERAGE = "partial"
 
 ASSIGN_STMT_RE = re.compile(r"\bassign\s+([A-Za-z_]\w*)\s*=\s*([^;]+);")
 COMB_PROC_RE = re.compile(r"^\s*always(?:_comb\b|\s*@\s*(?:\*|\(\s*\*\s*\)))")
-BLOCKING_ASSIGN_RE = re.compile(r"(?m)^\s*([A-Za-z_]\w*)\s*=(?!=)\s*([^;]+);")
+SINGLE_LINE_COMB_RE = re.compile(
+    r"\balways(?:_comb|\s*@\s*(?:\*|\(\s*\*\s*\)))[ \t]+([A-Za-z_]\w*)\s*=(?!=)\s*([^;]+);"
+)
+BLOCKING_ASSIGN_RE = re.compile(r"(?:^|[;\s])([A-Za-z_]\w*)\s*=(?!=)\s*([^;]+);")
 CLK_NON_CLOCK_SUFFIX = re.compile(
     r"_(?:en|ce|cnt|count|div|div_cnt|sel|r|d|sync|meta|ok|vld|valid|ready|req|ack|err|rst|rst_n|"
     r"flag|pulse|tick|edge|rise|fall|det|lock|locked|period|freq|khz|mhz|hz|cfg|stat|status|"
@@ -45,6 +48,19 @@ def check(source):
                 match.start(),
                 match.end(),
                 f"禁止用组合逻辑对时钟信号 `{lhs}` 做手工门控/反相/切换（会产生毛刺、时钟偏斜与保持时间违例 TIMING-14）；"
+                "请改用触发器 CE 使能或例化 BUFGCE/BUFGMUX 原语，若非时钟网络请调整命名或 `// WAIVE[V32a]:`。",
+            )
+
+    for match in SINGLE_LINE_COMB_RE.finditer(code):
+        if in_spans(match.start(), sim_spans):
+            continue
+        lhs = match.group(1)
+        rhs = match.group(2)
+        if _is_clock_net_name(lhs) and COMB_GATE_OP_RE.search(rhs):
+            yield Finding(
+                match.start(),
+                match.end(),
+                f"禁止在组合过程中对时钟信号 `{lhs}` 做手工门控/反相/切换（AMD CLK-1/2，TIMING-14）；"
                 "请改用触发器 CE 使能或例化 BUFGCE/BUFGMUX 原语，若非时钟网络请调整命名或 `// WAIVE[V32a]:`。",
             )
 

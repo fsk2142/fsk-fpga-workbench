@@ -682,7 +682,11 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
                 "set_multicycle_path -setup 2 -from [get_cells path_a] -to [get_cells dst_a]\n"
                 "set_multicycle_path -hold 1 -from [get_cells path_b] -to [get_cells dst_b]\n"
                 "set_multicycle_path -setup -start 2 -from [get_cells path_c] -to [get_cells dst_c]\n"
-                "set_multicycle_path -hold -end 1 -from [get_cells path_c] -to [get_cells dst_c]\n",
+                "set_multicycle_path -hold -end 1 -from [get_cells path_c] -to [get_cells dst_c]\n"
+                "set_multicycle_path -setup -end 2 -from [get_cells path_ok] -to [get_cells dst_ok]\n"
+                "set_multicycle_path -hold -start 1 -from [get_cells path_ok] -to [get_cells dst_ok]\n"
+                "set_multicycle_path -setup 3 -from [get_cells path_m] -to [get_cells dst_m]\n"
+                "set_multicycle_path -hold 1 -from [get_cells path_m] -to [get_cells dst_m]\n",
                 encoding="utf-8",
             )
             rep_mcp, _ = doctor_json(mod_mcp)
@@ -690,6 +694,8 @@ class DfvGoldenDirectoryTests(unittest.TestCase):
             d4_warns = [i["message"] for i in rep_mcp["issues"] if i["code"] == "D4" and i["severity"] == "WARN"]
             self.assertTrue(any("path_a" in m and "TIMING-29" in m for m in d4_errs), d4_errs)
             self.assertTrue(any("path_c" in m and "TIMING-29" in m for m in d4_warns), d4_warns)
+            self.assertFalse(any("path_ok" in m for m in d4_errs + d4_warns), d4_errs + d4_warns)
+            self.assertTrue(any("path_m" in m and "TIMING-29" in m for m in d4_warns), d4_warns)
 
 
 class DownstreamSkillLinkTests(unittest.TestCase):

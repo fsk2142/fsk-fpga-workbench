@@ -636,6 +636,41 @@ def analyze_closure(closure, part_override=None, disable_amd_stubs=False,
                     sib_dir = mod_dir.parent / missing_name
                     if sib_dir.is_dir() and (sib_dir / ".fpga-workbench.json").is_file():
                         hint = f"；检测到同级模块目录 '{missing_name}'，请将其加入 .fpga-workbench.json 的 deps"
+                    else:
+                        mod_decl_re = re.compile(rf"\bmodule\s+{re.escape(missing_name)}\b")
+                        for candidate in sorted(mod_dir.parent.iterdir(), key=lambda p: p.name.lower()):
+                            if (
+                                not candidate.is_dir()
+                                or candidate.resolve() == mod_dir.resolve()
+                                or not (candidate / ".fpga-workbench.json").is_file()
+                            ):
+                                continue
+                            rtl_dir = candidate / "rtl"
+                            if not rtl_dir.is_dir():
+                                continue
+                            found_in_sib = False
+                            for sv in sorted(rtl_dir.rglob("*"), key=lambda p: p.as_posix().lower()):
+                                if not sv.is_file() or sv.suffix.lower() not in {".sv", ".v"}:
+                                    continue
+                                rel_parts = [p.lower() for p in sv.relative_to(rtl_dir).parts]
+                                if any(p == "arch" or "_bak_" in p or "_archive" in p for p in rel_parts[:-1]):
+                                    continue
+                                stem = sv.stem.lower()
+                                if stem.startswith("tb_") or stem.endswith(("_tb", "_stub")):
+                                    continue
+                                try:
+                                    text = _strip_comments(sv.read_text(encoding="utf-8-sig", errors="replace"))
+                                except OSError:
+                                    continue
+                                if mod_decl_re.search(text):
+                                    found_in_sib = True
+                                    break
+                            if found_in_sib:
+                                hint = (
+                                    f"；检测到模块 '{missing_name}' 定义在同级模块目录 '{candidate.name}'，"
+                                    f"请将 '{candidate.name}' 加入 .fpga-workbench.json 的 deps"
+                                )
+                                break
                 unresolved.append(f"缺少模块/stub/dep: '{missing_name}'（{where}{hint}）。")
                 if loc is not None:
                     if loc[0] in target_set:

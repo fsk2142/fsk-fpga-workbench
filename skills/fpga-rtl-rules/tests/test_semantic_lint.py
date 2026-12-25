@@ -3131,6 +3131,29 @@ endmodule
             report_d["unresolved"],
         )
 
+        # Sub-module defined inside a sibling module's rtl/*.sv also gets exact deps hint
+        (host / "rtl" / "sl_helper_dp.sv").write_text(
+            "module sl_helper_dp(input logic i_a, output logic o_y);\n    assign o_y = i_a;\nendmodule\n",
+            encoding="utf-8",
+        )
+        sub_caller = sub / "sl_sub_caller"
+        (sub_caller / "rtl").mkdir(parents=True)
+        (sub_caller / ".fpga-workbench.json").write_text(
+            json.dumps({"kind": "module", "top": "sl_sub_caller", "part": "xc7a35t"}),
+            encoding="utf-8",
+        )
+        (sub_caller / "rtl" / "sl_sub_caller.sv").write_text(
+            "module sl_sub_caller(input logic i_a, output logic o_y);\n"
+            "    sl_helper_dp u_dp(.i_a(i_a), .o_y(o_y));\nendmodule\n",
+            encoding="utf-8",
+        )
+        rc_s, report_s = run_semantic(self.base, sub_caller, "--quick")
+        self.assertEqual(rc_s, 2, report_s)
+        self.assertTrue(
+            any("sl_helper_dp" in msg and "'sl_top'" in msg and "deps" in msg for msg in report_s["unresolved"]),
+            report_s["unresolved"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

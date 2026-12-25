@@ -29,9 +29,28 @@ CONST_CAST_RE = re.compile(
 )
 ALL_CAPS_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 NEXT_STATE_RE = re.compile(r"(?:^(?:nxt|next)_|_(?:nxt|next)$)", re.I)
-SIMPLE_SIG_RE = re.compile(r"^\(?\s*([A-Za-z_]\w*)(?:\s*\[\s*\d+\s*\])?(?:\.[A-Za-z_]\w*)?\s*\)?$")
+SIMPLE_SIG_RE = re.compile(
+    r"^\(?\s*([A-Za-z_]\w*)(?:\s*\[([^\]\r\n]+)\])?(?:\.[A-Za-z_]\w*)?\s*\)?$"
+)
+_CONST_IDX_RE = re.compile(r"^[\dA-Z_+\-*/()\s]+$")
 PROTO_PREFIX_RE = re.compile(r"^(?:i_|o_|io_|s_axi_|m_axi_|s_axil_|m_axil_|s_axis_|m_axis_)")
 DATA_STEM_RE = re.compile(r"(?:_data|_tdata|_byte|_payload|_word|_pkt|_frame|_pixel|_img)$")
+
+
+def _match_simple_sig(rhs):
+    """匹配纯信号、位切片([hi:lo]/[base+:w])或常量下标([0]/[PARAM-1])；拒绝运行期动态数组读(mem[addr])。"""
+    m = SIMPLE_SIG_RE.fullmatch(rhs)
+    if not m:
+        return None
+    ident, idx = m.group(1), m.group(2)
+    if idx is None:
+        return ident
+    idx = idx.strip()
+    if ":" in idx:
+        return ident
+    if not re.search(r"[a-z]", idx) and _CONST_IDX_RE.fullmatch(idx):
+        return ident
+    return None
 
 
 def _extract_rhs(code, rhs_start, boundary):
@@ -65,13 +84,11 @@ def _is_self_shift_concat(name, rhs):
 
 
 def _is_element_self_shift(name, lhs_text, rhs):
-    """匹配 name[0] <= src 与 name[k] <= name[k-1] 形式的逐位移位。"""
+    """匹配 name[k] <= name[k-1] 形式的逐位自移位。"""
     esc = re.escape(name)
     if not re.search(rf"\b{esc}\s*\[", lhs_text):
         return False
-    if re.fullmatch(rf"{esc}\s*\[\s*[^\]\r\n]+\s*\]", rhs):
-        return True
-    return bool(SIMPLE_SIG_RE.fullmatch(rhs))
+    return bool(re.fullmatch(rf"{esc}\s*\[\s*[^\]\r\n]+\s*\]", rhs))
 
 
 def _collect_signal_drives(source):
@@ -130,9 +147,8 @@ def _classify_write(name, lhs_text, rhs):
         return "const", rhs
     if _is_self_shift_concat(name, rhs) or _is_element_self_shift(name, lhs_text, rhs):
         return "self_shift", rhs
-    sig_m = SIMPLE_SIG_RE.fullmatch(rhs)
-    if sig_m:
-        ident = sig_m.group(1)
+    ident = _match_simple_sig(rhs)
+    if ident is not None:
         if ALL_CAPS_CONST_RE.fullmatch(ident):
             return "const", ident
         if NEXT_STATE_RE.search(ident):

@@ -571,16 +571,33 @@ def _audit_xdc_multicycle_paths(active: str, rel_xdc: str, scope_label: str, iss
                 "会导致保持沿右移并引发布线拥塞。",
             )
             continue
-        hold_refs = {ref for ref, _ in entry["holds"]}
-        for setup_ref, _ in need_hold:
-            if setup_ref != "default" and setup_ref not in hold_refs:
+        # SDC/Vivado 默认：-setup 默认 -end，-hold 默认 -start。
+        # 同频标准：-setup [-end] N 配 -hold [-start] (N-1)；
+        # 跨频合法：-setup -start 配 -hold -start（快到慢）或 -setup -end 配 -hold -end（慢到快）。
+        # 反向组合 -setup -start 配 -hold -end 为典型参考沿反转错误。
+        hold_eff_refs = {"end" if ref == "end" else "start" for ref, _ in entry["holds"]}
+        hold_mults = [mult for _, mult in entry["holds"] if mult is not None]
+        for setup_ref, setup_mult in need_hold:
+            setup_eff = "start" if setup_ref == "start" else "end"
+            if setup_eff == "start" and "start" not in hold_eff_refs:
                 _add_issue(
                     issues,
                     "D4",
                     "WARN",
                     rel_xdc,
-                    f"{scope_label} XDC 对路径（{path_desc}）的 set_multicycle_path -setup (-{setup_ref}) "
-                    "与 -hold 参考沿（-start/-end）不一致（TIMING-29），请结合 report_methodology 核对。",
+                    f"{scope_label} XDC 对路径（{path_desc}）的 set_multicycle_path -setup -start "
+                    "配对了 -hold -end（参考沿反转，TIMING-29），请核对快慢时钟域方向与 report_methodology。",
+                )
+                break
+            if setup_mult is not None and hold_mults and (setup_mult - 1) not in hold_mults:
+                got = ", ".join(str(m) for m in sorted(set(hold_mults)))
+                _add_issue(
+                    issues,
+                    "D4",
+                    "WARN",
+                    rel_xdc,
+                    f"{scope_label} XDC 对路径（{path_desc}）的 set_multicycle_path -setup {setup_mult} "
+                    f"配对 -hold {got}（标准同频应为 {setup_mult - 1}，TIMING-29），若非跨频比路径请修正或核查 report_methodology。",
                 )
                 break
 

@@ -21,6 +21,17 @@ CATEGORY = "naming"
 COVERAGE = "partial"
 
 D_SUFFIX_RE = re.compile(r"(?:_stage\d+)?_d$")
+AXIS_SIDEBAND_SRC_RE = re.compile(
+    r"^(?:s|m)_axis(?:_[a-z0-9]+)*_t(?:last|keep|strb|user|id|dest)$", re.I
+)
+
+
+def _is_axis_sideband(name, upstreams):
+    return (
+        len(upstreams) == 1
+        and bool(AXIS_SIDEBAND_SRC_RE.fullmatch(upstreams[0]))
+        and _stems_compatible(name, upstreams[0])
+    )
 
 
 def check(source):
@@ -81,7 +92,7 @@ def check(source):
         upstreams = list(dict.fromkeys(kinds["single_copy"]))
 
         if is_single_bit and not is_data_stem:
-            if not (len(upstreams) == 1 and _stems_compatible(name, upstreams[0])):
+            if not _is_axis_sideband(name, upstreams):
                 yield Finding(
                     *declaration.span("name"),
                     f"单比特非数据信号 `{name}` 采样 `{upstreams[0]}`，控制打拍请改用 `_r` 后缀，"
