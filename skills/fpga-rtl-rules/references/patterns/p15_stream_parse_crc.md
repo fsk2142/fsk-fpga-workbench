@@ -14,16 +14,16 @@
 | **网络字节序** | 线协议高字节先到达（Big-Endian），AXI-Stream 第 0 字节位于 `tdata[7:0]`（小端字节通道）；多字节字段先用 `bswap16` 重排再比较或运算 | 直接比较裸 `tdata[15:0]`，长度/端口匹配错字节序 |
 | **16 位互联网校验和** | 偶下标字节居高 8 位、奇下标字节居低 8 位，奇数总长度末字节隐含低 8 位补 0；`ones_comp_add16` 并行算 `a+b` 与 `a+b+1` 再按进位二选一，单进位链 | 串行双进位链拉长组合路径；忘记奇数字节补 0 |
 | **RFC 1624 增量校验和** | 改 TTL/地址等字段用 `rfc1624_inc_csum` 更新，规避旧算法在累加和为 `0xFFFF` 时误算 `0xFFFF` 而非 `0x0000` | 整包重算或沿用有边界缺陷的旧式增量算法 |
-| **CRC-32 单字节步进** | 本片段为 8-bit 流式字节步进示例：`crc_next = crc32_byte_step(crc_q, i_axis_tdata)`；末拍 `tlast` 当拍输出 `~crc_next` 并将 `crc_q` 重装 `32'hFFFF_FFFF` | 末拍未折入 CRC 或先寄存再输出 FCS，导致尾字节丢失与 FCS 错拍 |
+| **CRC-32 单字节步进** | 本片段为 8-bit 流式字节步进示例：`crc_next = crc32_byte_step(crc_val, i_axis_tdata)`；末拍 `tlast` 当拍输出 `~crc_next` 并将 `crc_val` 重装 `32'hFFFF_FFFF` | 末拍未折入 CRC 或先寄存再输出 FCS，导致尾字节丢失与 FCS 错拍 |
 | **宽总线非满宽末拍** | 32/64-bit 满宽用并行展开（LUT6 归约 2–3 级）；非满宽 `tkeep` 末拍在 32–64 bit 总线上用 4/8 路预计算查表 + 1 级 MUX 后寄存输出，128–256 bit 总线按 2 拍折半折叠 | 单拍大扇入多路选择成为最差时序路径（M15） |
 | **帧级粘滞标志** | 跨周期判据（如 14 字节头-only 帧）寄存 1 拍并在消费后立即清零；帧级粘滞标志严禁活过所属帧 | 标志残留跨帧污染，尾帧误判 |
 
 - 关键不变量：FCS 输出与末拍 CRC 步进同拍一致；CRC 状态寄存器在帧尾无条件重装初态，背靠背帧零气泡。
-- 复位策略：`crc_q` 与控制有效位同步复位；纯数据流水寄存器可只由 `valid` 门控不复位。
+- 复位策略：`crc_val` 与控制有效位同步复位；纯数据流水寄存器可只由 `valid` 门控不复位。
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 保持单驱动并保留全部中文注释。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 显式字节序转换函数（V31 automatic）：消除网络大端与 AXIS 小端错位
@@ -69,17 +69,18 @@ function automatic logic [31:0] crc32_byte_step(
 endfunction
 // 本片段为 8-bit 流式字节步进示例：i_axis_fire 为 valid && ready 的握手同拍标志
 // 先组合计算本拍 CRC 步进值，再于 tlast 末拍输出反码 FCS 并重装全 1 初态（V9）
-assign crc_next = crc32_byte_step(crc_q, i_axis_tdata);
+assign crc_next = crc32_byte_step(crc_val, i_axis_tdata);
 assign o_fcs_valid = i_axis_fire && i_axis_tlast;
 assign o_fcs_data  = ~crc_next;
+// DATA: 逐拍更新 CRC-32 状态并在 tlast 末拍重装全 1 初态
 always_ff @( posedge i_clk ) begin
     if ( !i_rst_n ) begin
-        crc_q <= 32'hFFFF_FFFF;
+        crc_val <= 32'hFFFF_FFFF;
     end else if ( i_axis_fire ) begin
         if ( i_axis_tlast ) begin
-            crc_q <= 32'hFFFF_FFFF;
+            crc_val <= 32'hFFFF_FFFF;
         end else begin
-            crc_q <= crc_next;
+            crc_val <= crc_next;
         end
     end
 end
@@ -95,12 +96,12 @@ end
 ```systemverilog
 // 反例：末拍 tlast 未把尾字节折入 CRC，且 FCS 寄存一拍导致与 tlast 错拍
 always_ff @( posedge i_clk ) begin
-    if (i_axis_fire && !i_axis_tlast) crc_q <= crc32_byte_step(crc_q, i_axis_tdata);
+    if (i_axis_fire && !i_axis_tlast) crc_val <= crc32_byte_step(crc_val, i_axis_tdata);
 end
-assign o_fcs_data = ~crc_q;
+assign o_fcs_data = ~crc_val;
 ```
 
-- `V9`：`crc_q` 与 FCS 输出逻辑必须单驱动；`crc_next` 由连续赋值统一生成。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V31`：所有可综合 `function` 显式声明 `automatic`，避免多调用点共享局部变量。
 - `M24`/`V34`：并行校验和与 CRC 常量显式定宽（如 `17'd1`、`32'hEDB8_8320`），禁止裸十进制位宽强转与进位丢失。
 - `M15`/`M16`：满宽 CRC 展开应归约在 2–3 级 LUT6；32–64 bit 总线非满宽 `tkeep` 末拍用 4/8 路预计算查表 + 1 级 MUX 后寄存输出，128–256 bit 总线按 2 拍折半折叠，禁止单拍大扇入 MUX。

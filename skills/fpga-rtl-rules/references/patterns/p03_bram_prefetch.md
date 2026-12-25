@@ -18,41 +18,44 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 2 拍同步读 BRAM 信用预读核心：缓冲深度 BUF_D >= 读延迟 + 2
-localparam int unsigned BUF_D  = 4;  // 2 拍读延迟对应 4 槽，保证 II=1
+localparam int unsigned BUF_D  = 4;
 localparam int unsigned BUF_AW = 2, CRED_W = 3;
 (* ram_style = "block" *) logic [DATA_W-1:0] mem [0:(1<<ADDR_W)-1];
-logic [DATA_W-1:0] ram_q0;           // BRAM 首级读出，仅驱动 ram_q1
-logic [DATA_W-1:0] ram_q1;           // 无复位输出寄存器，吸收 DOA_REG
-logic [1:0]        rd_vld_pipe;      // 2 拍在途有效链
-logic [CRED_W-1:0] cred_free;        // 信用：缓冲余量减在途请求
+logic [DATA_W-1:0] ram_q0;
+logic [DATA_W-1:0] ram_q1;
+logic [1:0]        rd_vld_pipe;
+logic [CRED_W-1:0] cred_free;
 logic [DATA_W-1:0] eb_mem [0:BUF_D-1];
-logic [BUF_AW-1:0] eb_wptr, eb_rptr;
+logic [BUF_AW-1:0] eb_wptr;
+logic [BUF_AW-1:0] eb_rptr;
 logic [CRED_W-1:0] eb_cnt;
-logic              issue_rd, eb_push, eb_pop;
+logic              issue_rd;
+logic              eb_push;
+logic              eb_pop;
 assign issue_rd   = i_rd_has_data && (cred_free != '0);
 assign eb_push    = rd_vld_pipe[1];
 assign eb_pop     = (eb_cnt != '0) && m_ready;
-// 存储写端口单驱动成块，避免与读输出寄存器合并
+// MEM: 存储写端口独立成块，避免与读输出寄存器合并
 always_ff @(posedge i_clk) begin
     if (i_wr_en) begin
         mem[i_wr_addr] <= i_wr_data;
     end
 end
-// BRAM 首级读出：单扇出且无复位，便于吸收 DOA_REG
+// MEM: BRAM 首级读出：单扇出且无复位，便于吸收 DOA_REG
 always_ff @(posedge i_clk) begin
     if (issue_rd) begin
         ram_q0 <= mem[i_rd_addr_cur];
     end
 end
-// 第 2 拍输出寄存器：无复位、单扇出，满足 DOA_REG 吸收条件
+// PIPE: 第 2 拍输出寄存器：无复位、单扇出，满足 DOA_REG 吸收条件
 always_ff @(posedge i_clk) begin
     ram_q1 <= ram_q0;
 end
-// 在途有效链：每拍移入发射标志
+// PIPE: 在途有效链：每拍移入发射标志
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         rd_vld_pipe <= 2'b00;
@@ -60,7 +63,7 @@ always_ff @(posedge i_clk) begin
         rd_vld_pipe <= {rd_vld_pipe[0], issue_rd};
     end
 end
-// 信用计数：发射减一，下游握手释放一
+// CTRL: 信用计数：发射减一，下游握手释放一
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         cred_free <= CRED_W'(BUF_D);
@@ -69,12 +72,13 @@ always_ff @(posedge i_clk) begin
                                  + (eb_pop   ? CRED_W'(1'b1) : '0);
     end
 end
+// MEM: 弹性缓冲槽数据写入（无复位，仅压入拍写）
 always_ff @(posedge i_clk) begin
     if (eb_push) begin
         eb_mem[eb_wptr] <= ram_q1;
     end
 end
-// 弹性缓冲写指针：仅在有效压入时递增
+// CTRL: 弹性缓冲写指针：仅在有效压入时递增
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         eb_wptr <= '0;
@@ -82,7 +86,7 @@ always_ff @(posedge i_clk) begin
         eb_wptr <= eb_wptr + BUF_AW'(1'b1);
     end
 end
-// 弹性缓冲读指针：仅在下游握手弹出时递增
+// CTRL: 弹性缓冲读指针：仅在下游握手弹出时递增
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         eb_rptr <= '0;
@@ -90,7 +94,7 @@ always_ff @(posedge i_clk) begin
         eb_rptr <= eb_rptr + BUF_AW'(1'b1);
     end
 end
-// 缓冲计数：仅随 push/pop 增减，不在此重复扣减 cred_free
+// CTRL: 缓冲计数：仅随 push/pop 增减，不在此重复扣减 cred_free
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         eb_cnt <= '0;
@@ -118,7 +122,7 @@ always_ff @(posedge i_clk) begin
 end
 ```
 
-- `V9`：信用计数、指针与计数必须各自拆分到单驱动 `always_ff`，不得合并多目标。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位条件独立书写，不得将数据阵列复位与指针复位混在同一分支。
 - `V30a`/`V30d`：可综合 RTL 禁止 `initial` 初始化存储阵列与仿真延时语句。
 - `V32a`：禁止用组合逻辑门控时钟网络，时钟使能只走触发器 CE。

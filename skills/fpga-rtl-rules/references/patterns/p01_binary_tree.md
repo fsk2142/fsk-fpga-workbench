@@ -18,7 +18,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 参数化平衡二叉归约核心：N 个候选逐层收敛，深度 ceil(log2(N))
@@ -79,7 +79,7 @@ always_comb begin
 end
 ```
 
-- `V9`：一个 `always_comb` 只能驱动一个模块级基信号，避免把胜者索引与载荷揉进同一过程。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位分支独立优先书写，不得把复位与业务清空合并成 `if (!rst || flush)`。
 - `V23`：真实 `if/else` 分支必须使用 `begin/end`，禁止单行裸语句。
 - `V28`：`$clog2(PARAM)` 必须带 `PARAM <= 1` 边界保护，防止 `[-1:0]` 非法位宽。

@@ -34,6 +34,18 @@ SIMPLE_SIG_RE = re.compile(
 )
 _CONST_IDX_RE = re.compile(r"^[\dA-Z_+\-*/()\s]+$")
 _DET_ATTR = r"\(\*(?:[^*\r\n]|\*(?!\)))*\*\)"
+REG_DECLARATION = re.compile(
+    rf"^[ \t]*(?:{_DET_ATTR}[ \t]*)*"
+    r"(?:"
+    r"(?:wire|logic|reg|bit|int|integer|byte|shortint|longint)\b[ \t]+(?:(?:signed|unsigned)[ \t]+)?"
+    r"(?P<width>(?:\[[^\]\r\n]+\][ \t]*)*)"
+    r"|"
+    r"(?P<custom>(?:[A-Za-z_]\w*::)?[A-Za-z_]\w*_t)[ \t]+"
+    r"(?P<cwidth>(?:\[[^\]\r\n]+\][ \t]*)*)"
+    r")"
+    r"(?P<name>[A-Za-z_]\w*)(?P<unpacked>(?:[ \t]*\[[^\]\r\n]+\])*)[ \t]*(?:;|=(?!=))",
+    re.M,
+)
 UNPACKED_DECL_HEAD_RE = re.compile(
     rf"(?:^|[,;(])[ \t\r\n]*(?:{_DET_ATTR}[ \t\r\n]*)*"
     r"(?:(?:input|output|inout|var|static|automatic)[ \t]+)*"
@@ -172,11 +184,11 @@ def _collect_signal_drives(source):
     clocked_writes = defaultdict(list)
     inline_nba = re.compile(
         r"(?:\belse\s+if\s*\([^()\r\n]*\)|\bif\s*\([^()\r\n]*\)|\belse\b)[ \t]+"
-        r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*<="
+        r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\]|[ \t]*\.[ \t]*[A-Za-z_]\w*)*[ \t]*<="
     )
     inline_blocking = re.compile(
         r"(?:\belse\s+if\s*\([^()\r\n]*\)|\bif\s*\([^()\r\n]*\)|\belse\b)[ \t]+"
-        r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*=(?!=)"
+        r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\]|[ \t]*\.[ \t]*[A-Za-z_]\w*)*[ \t]*=(?!=)"
     )
     for opening, end in processes(source):
         if end is None:
@@ -215,7 +227,15 @@ def _collect_signal_drives(source):
     return units, comb_assign, comb_proc, clocked_writes, unpacked_arrays
 
 
+def _is_member_write(name, lhs_text):
+    """匹配 name.field <= ... 形式的结构体成员局部写入。"""
+    esc = re.escape(name)
+    return bool(re.search(rf"\b{esc}(?:\s*\[[^\]\r\n]+\])*\s*\.", lhs_text))
+
+
 def _classify_write(name, lhs_text, rhs, unpacked_arrays=None):
+    if _is_member_write(name, lhs_text):
+        return "expr", f"{lhs_text.strip()} {rhs}"
     if LITERAL_RE.fullmatch(rhs) or CONST_REPL_RE.fullmatch(rhs) or CONST_CAST_RE.fullmatch(rhs):
         return "const", rhs
     if _is_self_shift_concat(name, rhs) or _is_element_self_shift(name, lhs_text, rhs):
@@ -235,7 +255,7 @@ def _classify_write(name, lhs_text, rhs, unpacked_arrays=None):
 def check(source):
     """拦截非打拍寄存器滥用 _r/_rr 后缀（FSK 单一语义口径）。"""
     units, comb_assign, comb_proc, clocked_writes, unpacked_arrays = _collect_signal_drives(source)
-    for declaration in DECLARATION.finditer(source.code):
+    for declaration in REG_DECLARATION.finditer(source.code):
         name = declaration["name"]
         if not R_SUFFIX_RE.search(name):
             continue
@@ -303,15 +323,24 @@ def check(source):
             )
             continue
 
-        ranges = re.findall(r"\[[^\]]+\]", declaration["width"])
-        is_single_bit = all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)
+        ranges = re.findall(r"\[[^\]]+\]", declaration["width"] or "")
+        is_single_bit = (
+            not declaration["custom"]
+            and not declaration["unpacked"]
+            and all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)
+        )
         stem = family(name)
         is_data_stem = bool(DATA_STEM_RE.search(stem))
         upstreams = list(dict.fromkeys(kinds["single_copy"]))
 
         if not is_single_bit or is_data_stem:
             # 同词根多位打拍已由 V22 报告；此处捕获跨词根/异前缀多位数据错用 _r
-            if not (len(upstreams) == 1 and family(upstreams[0], source=True) == stem):
+            if not (
+                not declaration["custom"]
+                and not declaration["unpacked"]
+                and len(upstreams) == 1
+                and family(upstreams[0], source=True) == stem
+            ):
                 yield Finding(
                     *declaration.span("name"),
                     f"多位/数据信号 `{name}` 采样 `{upstreams[0]}`，数据/地址打拍请改用 `_d` 后缀，"
@@ -324,9 +353,8 @@ def check(source):
 
         yield Finding(
             *declaration.span("name"),
-            f"`{name}` 采样不同词根信号 `{upstreams[0]}`，请核对是否为打拍副本或应改为裸语义名。",
-            "review",
-            None,
+            f"`{name}` 采样不同词根信号 `{upstreams[0]}`，非同信号打拍副本；"
+            "请改用同词根打拍名或去掉 `_r` 使用裸语义名（确属特殊例外请加 `// WAIVE[V22b]:`）。",
         )
 
 

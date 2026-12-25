@@ -691,7 +691,7 @@ endmodule
 endmodule
 """,
         )
-        rc, report = run_semantic(self.base, slice_mod)
+        rc, report = run_semantic(self.base, slice_mod, "--rules", "M10")
         self.assertEqual(rc, 0, report)
         self.assertFalse(self.find_rule(report, "M10"), report["findings"])
         seq_mod = self.make_module(
@@ -754,7 +754,7 @@ endmodule
         ):
             with self.subTest(name=name):
                 mod = self.make_module(name, code)
-                rc, report = run_semantic(self.base, mod)
+                rc, report = run_semantic(self.base, mod, "--rules", "M10")
                 self.assertEqual(rc, 0, report)
                 self.assertFalse(self.find_rule(report, "M10"), report["findings"])
         self.assert_rule_positive(
@@ -1081,7 +1081,7 @@ endmodule
             "M08",
         )
 
-    def test_m13_review_is_info_and_keeps_exit_zero(self):
+    def test_m13_is_serious_and_waivable(self):
         mod = self.make_module(
             "m13_case",
             """module top(input logic [3:0] i_d, output logic [3:0] o_q);
@@ -1095,15 +1095,13 @@ endmodule
 """,
         )
         rc, report = run_semantic(self.base, mod)
-        self.assertEqual(rc, 0, report)
-        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(rc, 1, report)
+        self.assertEqual(report["status"], "fail", report)
         hits = self.find_rule(report, "M13")
         self.assertTrue(hits, report["findings"])
-        self.assertTrue(all(h["status"] == "review" for h in hits), hits)
-        self.assertTrue(all(h["warning_level"] == "info" for h in hits), hits)
-        self.assertEqual(report["summary"]["serious"], 0, report["summary"])
-        self.assertEqual(report["summary"]["review"], len(hits), report["summary"])
-        self.assertEqual(report["summary"]["info"], 0, report["summary"])
+        self.assertTrue(all(h["status"] == "warning" for h in hits), hits)
+        self.assertTrue(all(h["warning_level"] == "serious" for h in hits), hits)
+        self.assertEqual(report["summary"]["serious"], len(hits), report["summary"])
         self.assert_rule_negative(
             """module top(input logic [3:0] i_d, output logic [3:0] o_q);
     logic [3:0] r;
@@ -1117,7 +1115,7 @@ endmodule
             "M13",
         )
 
-    def test_m13_for_loop_control_flow_reads_trigger_review(self):
+    def test_m13_for_loop_control_flow_reads_trigger_serious(self):
         mod = self.make_module(
             "m13_ctrl_flow",
             """module top(input logic [7:0] i_val, output logic [7:0] o_best);
@@ -1135,11 +1133,11 @@ endmodule
 """,
         )
         rc, report = run_semantic(self.base, mod)
-        self.assertEqual(rc, 0, report)
-        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(rc, 1, report)
+        self.assertEqual(report["status"], "fail", report)
         hits = self.find_rule(report, "M13")
         self.assertTrue(hits, report["findings"])
-        self.assertTrue(all(h["status"] == "review" and h["warning_level"] == "info" for h in hits), hits)
+        self.assertTrue(all(h["status"] == "warning" and h["warning_level"] == "serious" for h in hits), hits)
         canonical = self.make_module(
             "m13_canonical",
             """module top(input logic [7:0] i_val [0:3], output logic [7:0] o_best);
@@ -1157,10 +1155,10 @@ endmodule
 """,
         )
         rc2, report2 = run_semantic(self.base, canonical)
-        self.assertEqual(rc2, 0, report2)
+        self.assertEqual(rc2, 1, report2)
         hits2 = self.find_rule(report2, "M13")
         self.assertTrue(hits2, report2["findings"])
-        self.assertTrue(all(h["status"] == "review" and h["warning_level"] == "info" for h in hits2), hits2)
+        self.assertTrue(all(h["status"] == "warning" and h["warning_level"] == "serious" for h in hits2), hits2)
 
     def test_m14_packed_type_too_large_error_maps_to_m14_not_m05(self):
         mod = self.make_module(
@@ -1846,10 +1844,10 @@ endmodule
         )
         target = mod / "rtl/hook_case.sv"
         relative = target.relative_to(self.base)
+        with mock.patch.dict(os.environ, {"FSK_WB_HOOK_SEMANTIC": "0"}, clear=False):
+            self.assertEqual(hook.append_semantic_diagnostics([], self.base, relative, target), [])
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("FSK_WB_HOOK_SEMANTIC", None)
-            self.assertEqual(hook.append_semantic_diagnostics([], self.base, relative, target), [])
-        with mock.patch.dict(os.environ, {"FSK_WB_HOOK_SEMANTIC": "1"}, clear=False):
             diagnostics = hook.append_semantic_diagnostics([], self.base, relative, target)
             self.assertTrue(any(item["rule"] == "M01" for item in diagnostics), diagnostics)
             for item in diagnostics:
@@ -1863,6 +1861,63 @@ endmodule
                 self.assertEqual(hook.append_semantic_diagnostics([], self.base, relative, target), [])
             with mock.patch.object(hook.subprocess, "run", side_effect=hook.subprocess.TimeoutExpired("sem", 8)):
                 self.assertEqual(hook.append_semantic_diagnostics([], self.base, relative, target), [])
+
+    def test_block_level_waive_above_always_ff_suppresses_semantic_finding(self):
+        mod = self.make_module(
+            "block_waive_m08",
+            """module top(
+    input  logic       i_clk,
+    input  logic       i_rst_n,
+    input  logic [7:0] i_a,
+    input  logic [7:0] i_b,
+    output logic [15:0] o_p
+);
+    // WAIVE[M08]: 块首豁免验证，与 V7 禁行尾注释完全兼容
+    // PIPE: 乘积寄存
+    always_ff @(posedge i_clk or negedge i_rst_n) begin
+        if (!i_rst_n) begin
+            o_p <= 16'd0;
+        end else begin
+            o_p <= i_a * i_b;
+        end
+    end
+endmodule
+""",
+        )
+        rc, report = run_semantic(self.base, mod, "--rules", "M08")
+        self.assertEqual(rc, 0, report)
+        hits = self.find_rule(report, "M08")
+        self.assertTrue(hits, report["findings"])
+        self.assertTrue(all(h["status"] == "waived" for h in hits), hits)
+
+        # Contiguous assign group waiver + single-statement if/else always_ff without begin/end
+        mod2 = self.make_module(
+            "group_and_nobracket_waive",
+            """module top(
+    input  logic       i_clk,
+    input  logic       i_rst_n,
+    input  logic [7:0] i_a,
+    input  logic [7:0] i_b,
+    output logic [3:0] o_x,
+    output logic [3:0] o_y,
+    output logic [15:0] o_p
+);
+    // WAIVE[M01]: 连续 assign 组统一截断低 4 位
+    assign o_x = i_a;
+    assign o_y = i_b;
+
+    // WAIVE[M08]: 单语句 if/else 无 begin/end 块首豁免
+    always_ff @(posedge i_clk or negedge i_rst_n)
+        if (!i_rst_n) o_p <= 16'd0;
+        else          o_p <= i_a * i_b;
+endmodule
+""",
+        )
+        rc2, report2 = run_semantic(self.base, mod2, "--rules", "M01,M08")
+        self.assertEqual(rc2, 0, report2)
+        self.assertEqual(len(self.find_rule(report2, "M01")), 2, report2["findings"])
+        self.assertTrue(all(h["status"] == "waived" for h in self.find_rule(report2, "M01")))
+        self.assertTrue(all(h["status"] == "waived" for h in self.find_rule(report2, "M08")))
 
     def test_m12_explicit_empty_case_branch_inherits_pre_case_self_hold(self):
         mod = self.make_module(
@@ -2702,23 +2757,23 @@ endmodule
 
     def test_m15_serial_argmax_serious_parallel_tree_pass(self):
         mod = self.make_module("p3b_m15_serial", self.M15_SERIAL_ARGMAX)
-        rc, report = run_semantic(self.base, mod)
+        rc, report = run_semantic(self.base, mod, "--rules", "M15")
         self.assertEqual(rc, 1, report)
         hits = self.find_rule(report, "M15")
         self.assertTrue(hits, report["findings"])
         self.assertTrue(any(h["warning_level"] == "serious" for h in hits), hits)
         self.assert_rule_negative(self.M15_PARALLEL_TREE, "M15")
-        self._waive_hit(mod, "p3b_m15_serial", "M15")
+        self._waive_hit(mod, "p3b_m15_serial", "M15", extra=("--rules", "M15"))
 
-    def test_m16_sequential_output_comb_cone_review(self):
+    def test_m16_sequential_output_comb_cone_serious(self):
         mod = self.make_module("p3b_m16_out", self.M16_DEEP_OUTPUT)
         rc, report = run_semantic(self.base, mod)
-        self.assertEqual(rc, 0, report)
-        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(rc, 1, report)
+        self.assertEqual(report["status"], "fail", report)
         hits = self.find_rule(report, "M16")
         self.assertTrue(hits, report["findings"])
-        self.assertTrue(all(h["status"] == "review" for h in hits), hits)
-        self.assertTrue(all(h["warning_level"] == "info" for h in hits), hits)
+        self.assertTrue(all(h["status"] == "warning" for h in hits), hits)
+        self.assertTrue(all(h["warning_level"] == "serious" for h in hits), hits)
         self.assert_rule_negative(
             """module top(input logic i_clk, input logic [7:0] i_a, output logic [7:0] o_q);
     logic [7:0] r;
@@ -2728,7 +2783,7 @@ endmodule
 """,
             "M16",
         )
-        report2 = self._waive_hit(mod, "p3b_m16_out", "M16", expect_rc_before=0)
+        report2 = self._waive_hit(mod, "p3b_m16_out", "M16", expect_rc_before=1)
         self.assertTrue(all(h["status"] == "waived" for h in self.find_rule(report2, "M16")))
 
     def test_m18_bare_cdc_serious_vs_xpm_and_async_reg_chain(self):
@@ -2762,6 +2817,40 @@ endmodule
         comb_mod = self.base / "p3b_m19_comb"
         self._waive_hit(comb_mod, "p3b_m19_comb", "M19b")
 
+    def test_m19a_async_reg_does_not_bleed_across_semicolon(self):
+        code = """module top(
+    input  logic        i_clk,
+    input  logic        i_rst_n,
+    input  logic        i_req,
+    input  logic [31:0] i_cfg,
+    output logic [31:0] o_cfg
+);
+    (* ASYNC_REG = "TRUE" *)
+    logic [1:0]  ack_sync_r;
+    logic [31:0] core_cfg;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] req_sync_r;
+    logic [31:0] next_cfg;
+    always_ff @(posedge i_clk or negedge i_rst_n) begin
+        if (!i_rst_n) begin
+            ack_sync_r <= 2'b00;
+            req_sync_r <= 2'b00;
+            core_cfg   <= 32'd0;
+            next_cfg   <= 32'd0;
+        end else begin
+            ack_sync_r <= {ack_sync_r[0], i_req};
+            req_sync_r <= {req_sync_r[0], i_req};
+            core_cfg   <= i_cfg;
+            next_cfg   <= core_cfg;
+        end
+    end
+    assign o_cfg = next_cfg;
+endmodule
+"""
+        mod = self.make_module("p3b_m19a_nobleed", code)
+        rc, report = run_semantic(self.base, mod, "--rules", "M19a")
+        self.assertEqual(rc, 0, report)
+        self.assertFalse(self.find_rule(report, "M19a"), report["findings"])
+
     def test_m20_rdc_data_review_vs_fsm_enum_serious(self):
         data_mod = self.make_module("p3b_m20_data", self.M20_DATA_SAME_CLK)
         rc, report = run_semantic(self.base, data_mod)
@@ -2779,16 +2868,16 @@ endmodule
         self.assertTrue(any(h["warning_level"] == "serious" for h in hits2), hits2)
         self._waive_hit(enum_mod, "p3b_m20_enum", "M20")
 
-    def test_m25_comb_ready_output_reset_gating_review(self):
+    def test_m25_comb_ready_output_reset_gating_serious(self):
         mod = self.make_module("p3b_m25_bad", self.M25_READY)
         rc, report = run_semantic(self.base, mod)
-        self.assertEqual(rc, 0, report)
-        self.assertEqual(report["status"], "pass", report)
+        self.assertEqual(rc, 1, report)
+        self.assertEqual(report["status"], "fail", report)
         hits = self.find_rule(report, "M25")
         self.assertTrue(hits, report["findings"])
-        self.assertTrue(all(h["status"] == "review" and h["warning_level"] == "info" for h in hits), hits)
+        self.assertTrue(all(h["status"] == "warning" and h["warning_level"] == "serious" for h in hits), hits)
         self.assert_rule_negative(self.M25_READY_GATED, "M25")
-        self._waive_hit(mod, "p3b_m25_bad", "M25", expect_rc_before=0)
+        self._waive_hit(mod, "p3b_m25_bad", "M25", expect_rc_before=1)
 
     def test_m25_aliased_registered_ready_output_skipped(self):
         code = """module top(input logic i_clk, input logic i_rst_n, input logic i_valid,
@@ -2809,20 +2898,20 @@ endmodule
 
     def test_quick_skips_phase3b_depth_cdc_rdc_ready_rules(self):
         cases = [
-            ("p3b_q_m15", self.M15_SERIAL_ARGMAX, None, "M15", 1),
-            ("p3b_q_m16", self.M16_DEEP_OUTPUT, None, "M16", 0),
-            ("p3b_q_m18", self.M18_BARE_CDC, {"clocks": self.DUAL_CLOCKS}, "M18", 1),
-            ("p3b_q_m19", self.M19_FANOUT, {"clocks": self.DUAL_CLOCKS}, "M19c", 1),
-            ("p3b_q_m20", self.M20_ENUM_SAME_CLK, None, "M20", 1),
-            ("p3b_q_m25", self.M25_READY, None, "M25", 0),
+            ("p3b_q_m15", self.M15_SERIAL_ARGMAX, None, "M15", 1, ["--rules", "M15"]),
+            ("p3b_q_m16", self.M16_DEEP_OUTPUT, None, "M16", 1, []),
+            ("p3b_q_m18", self.M18_BARE_CDC, {"clocks": self.DUAL_CLOCKS}, "M18", 1, []),
+            ("p3b_q_m19", self.M19_FANOUT, {"clocks": self.DUAL_CLOCKS}, "M19c", 1, []),
+            ("p3b_q_m20", self.M20_ENUM_SAME_CLK, None, "M20", 1, []),
+            ("p3b_q_m25", self.M25_READY, None, "M25", 1, []),
         ]
-        for name, code, extra, rule_id, full_rc in cases:
+        for name, code, extra, rule_id, full_rc, extra_cli in cases:
             with self.subTest(rule=rule_id):
                 mod = self.make_module(name, code, manifest_extra=extra)
-                rc, report = run_semantic(self.base, mod)
+                rc, report = run_semantic(self.base, mod, *extra_cli)
                 self.assertEqual(rc, full_rc, report)
                 self.assertTrue(self.find_rule(report, rule_id), report["findings"])
-                rc_q, report_q = run_semantic(self.base, mod, "--quick")
+                rc_q, report_q = run_semantic(self.base, mod, "--quick", *extra_cli)
                 self.assertEqual(rc_q, 0, report_q)
                 self.assertFalse(self.find_rule(report_q, rule_id), report_q["findings"])
 
@@ -2835,8 +2924,8 @@ endmodule
         self.assertEqual(rc_m15, 1, report_m15)
         self.assertEqual({f["rule_id"] for f in report_m15["findings"]}, {"M15"})
         rc_m13, report_m13 = run_semantic(self.base, mod, "--rules", "M13")
-        self.assertEqual(rc_m13, 0, report_m13)
-        self.assertEqual(report_m13["status"], "pass", report_m13)
+        self.assertEqual(rc_m13, 1, report_m13)
+        self.assertEqual(report_m13["status"], "fail", report_m13)
         self.assertEqual({f["rule_id"] for f in report_m13["findings"]}, {"M13"})
         rc_all, report_all = run_semantic(self.base, mod, "--rules", "ALL")
         self.assertEqual(rc_all, 1, report_all)
@@ -2851,7 +2940,7 @@ endmodule
             manifest_extra={"semantic": {"rules": ["M13"]}},
         )
         rc_m, report_m = run_semantic(self.base, manifest_list)
-        self.assertEqual(rc_m, 0, report_m)
+        self.assertEqual(rc_m, 1, report_m)
         self.assertEqual({f["rule_id"] for f in report_m["findings"]}, {"M13"})
         rc_override, report_override = run_semantic(self.base, manifest_list, "--rules", "M15")
         self.assertEqual(rc_override, 1, report_override)

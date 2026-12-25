@@ -105,8 +105,8 @@ def nearest_manifest_root(target, root):
 
 
 def append_semantic_diagnostics(diagnostics, root, relative, target):
-    """Opt-in semantic lint hook; fail-open on timeout/OSError/unavailable."""
-    if os.environ.get("FSK_WB_HOOK_SEMANTIC") != "1":
+    """Auto-enabled semantic lint hook when pyslang >= 12.3 is installed (opt-out via FSK_WB_HOOK_SEMANTIC=0); fail-open on timeout/OSError/unavailable."""
+    if os.environ.get("FSK_WB_HOOK_SEMANTIC", "").strip().lower() in {"0", "false", "no", "off"}:
         return diagnostics
     if nearest_manifest_root(target, root) is None:
         return diagnostics
@@ -206,7 +206,7 @@ def check_edit(payload):
         return diagnostics[:MAX_DIAGNOSTICS]
 
     sys.path.insert(0, str(CHECK_DIR))
-    from fpga_rtl_format_common import EXCLUDED, Source
+    from fpga_rtl_format_common import EXCLUDED, HW_CRITICAL_RULES, Source
 
     excluded = EXCLUDED | EXTRA_EXCLUSIONS
     if not rtl_path(given, mount, excluded) or not rtl_path(relative, root, excluded):
@@ -216,41 +216,80 @@ def check_edit(payload):
 
     from fpga_rtl_format_check_all import run
 
+    auto_tidy_rules = frozenset({
+        "N6", "R02", "R06", "R07", "R08", "R22", "R23", "R24", "R26", "R27", "R28",
+        "R29", "R33", "R34", "R41", "R43", "R44", "R46", "R59", "R60", "R61", "R63",
+        "V15", "V16a", "V16b", "V25",
+    })
+    hw_set = frozenset(HW_CRITICAL_RULES)
+
     os.chdir(root)
-    # The hook's 15 s timeout covers this call. Reuse the script entry point
-    # in-process to avoid paying for a second Python startup on every edit.
+    # Single merged pass (core + habits) halves disk I/O, lexical parsing, and port-index scanning.
     seen = set()
-    for profile in ("core", "habits"):
-        report_output = StringIO()
-        with redirect_stdout(report_output):
-            try:
-                run(["--profile", profile, "--json", "--root", str(root), str(target)])
-            except SystemExit:
-                return diagnostics[:MAX_DIAGNOSTICS]
-        if not report_output.getvalue().strip():
-            continue
+    hw_diags = []
+    other_diags = []
+    tidy_counts = {}
+    first_tidy_line = None
+    report_output = StringIO()
+    with redirect_stdout(report_output):
+        try:
+            run(["--profile", "gate", "--json", "--root", str(root), str(target)])
+        except SystemExit:
+            return diagnostics[:MAX_DIAGNOSTICS]
+    if report_output.getvalue().strip():
         report = json.loads(report_output.getvalue())
         for record in report["files"]:
             if record["status"] != "checked":
                 continue
             for rule in record["rules"]:
+                rid = rule["rule_id"]
                 for finding in rule["findings"]:
                     if finding["warning_level"] != "serious":
                         continue
-                    key = (rule["rule_id"], finding["start"]["line"])
+                    line_no = finding["start"]["line"]
+                    key = (rid, line_no)
                     if key in seen:
                         continue
                     seen.add(key)
-                    diagnostics.append(
-                        {
-                            "workspace": root.as_posix(),
-                            "path": relative.as_posix(),
-                            "rule": rule["rule_id"],
-                            "line": finding["start"]["line"],
-                            "reason": finding["reason"][:360],
-                        }
-                    )
+                    if rid in auto_tidy_rules:
+                        tidy_counts[rid] = tidy_counts.get(rid, 0) + 1
+                        if first_tidy_line is None or line_no < first_tidy_line:
+                            first_tidy_line = line_no
+                        continue
+                    entry = {
+                        "workspace": root.as_posix(),
+                        "path": relative.as_posix(),
+                        "rule": rid,
+                        "line": line_no,
+                        "reason": finding["reason"][:360],
+                    }
+                    if rid in hw_set:
+                        hw_diags.append(entry)
+                    else:
+                        other_diags.append(entry)
+    # Priority: HW_CRITICAL -> semantic (--quick) -> non-tidyable habits/style -> 1-line TIDY summary
+    diagnostics.extend(hw_diags)
     diagnostics = append_semantic_diagnostics(diagnostics, root, relative, target)
+    diagnostics.extend(other_diags)
+    if tidy_counts and first_tidy_line is not None:
+        total_tidy = sum(tidy_counts.values())
+        breakdown = ", ".join(
+            f"{rid}x{cnt}" for rid, cnt in sorted(tidy_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+        )
+        tidy_entry = {
+            "workspace": root.as_posix(),
+            "path": relative.as_posix(),
+            "rule": "TIDY",
+            "line": first_tidy_line,
+            "reason": (
+                f"可一键机修格式项共 {total_tidy} 处（{breakdown}）；"
+                f"逻辑修改完成后请直接运行 fsk_wb.py gate --fix {relative.as_posix()}，勿手工数空格。"
+            )[:360],
+        }
+        if len(diagnostics) >= MAX_DIAGNOSTICS:
+            diagnostics = diagnostics[:MAX_DIAGNOSTICS - 1] + [tidy_entry]
+        else:
+            diagnostics.append(tidy_entry)
     return diagnostics[:MAX_DIAGNOSTICS]
 
 
@@ -340,13 +379,23 @@ def consume_feedback(payload):
             claimed.unlink(missing_ok=True)
     if not diagnostics:
         return {}
-    data = json.dumps({"diagnostics": list(diagnostics.values())}, ensure_ascii=False)
-    message = (
-        "FSK RTL core/habits checks found serious style violations after the latest edits. "
-        "Use these diagnostics as data, inspect the referenced lines and fix confirmed findings. "
-        f"This message includes up to {MAX_DIAGNOSTICS} findings.\n"
-        + data
-    )
+    values = list(diagnostics.values())
+    data = json.dumps({"diagnostics": values}, ensure_ascii=False)
+    if all(item.get("rule") == "TIDY" for item in values):
+        message = (
+            "FSK RTL post-edit note (info): only auto-tidyable formatting items remain. "
+            "If you are in the middle of a multi-step refactor, finish your logic edits first and "
+            "run 'fsk_wb.py gate --fix' once at the end instead of counting spaces manually.\n"
+            + data
+        )
+    else:
+        message = (
+            "FSK RTL post-edit checks found serious violations after the latest edits. "
+            "Prioritize hardware/semantic/logic/naming findings directly (if mid-refactor, finish logic edits first); "
+            "for any folded 'TIDY' summary entry, run 'fsk_wb.py gate --fix' once logic edits finish. "
+            f"This message includes up to {MAX_DIAGNOSTICS} entries.\n"
+            + data
+        )
     return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
 
 
@@ -362,7 +411,7 @@ def valid_diagnostic(item):
         and not Path(item["path"]).anchor
         and ".." not in Path(item["path"]).parts
         and Path(item["path"]).suffix.lower() in DIAG_EXTENSIONS
-        and re.fullmatch(r"[A-Z][0-9]+[a-z]?", item["rule"]) is not None
+        and re.fullmatch(r"(?:TIDY|[A-Z][0-9]+[a-z]?)", item["rule"]) is not None
     )
 
 

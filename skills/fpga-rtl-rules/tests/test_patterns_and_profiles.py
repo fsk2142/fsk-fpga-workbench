@@ -131,6 +131,18 @@ class PatternAndProfileTests(unittest.TestCase):
                         if line.lstrip().startswith("//"):
                             self.assertRegex(line, r"[\u3400-\u9fff]", f"{path.name} 正面注释缺少中文: {line}")
                             has_cn_comment = True
+                            continue
+                        code_part = line.split("//", 1)[0]
+                        if "//" in line and code_part.strip():
+                            self.fail(f"{path.name} 正面代码含行尾注释 (V7): {line}")
+                        self.assertIsNone(
+                            re.search(r"\b[a-z][a-z0-9_]*(?:_q|_reg\d*|_e)\b", code_part),
+                            f"{path.name} 正面代码含禁用命名后缀 (_q/_reg/_e): {line}",
+                        )
+                        self.assertIsNone(
+                            re.search(r"\bbegin\s*:\s*gen_\w+\b", code_part),
+                            f"{path.name} 正面代码含非 g_ 生成块标签 (R40c): {line}",
+                        )
                     self.assertTrue(has_cn_comment, f"{path.name} 正面代码块缺少中文注释")
 
     def test_pattern_cards_fsk_wb_new_commands_are_complete(self):

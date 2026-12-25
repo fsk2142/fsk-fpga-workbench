@@ -251,10 +251,9 @@ def indentation(source, module_rows=None, *, attributed_declarations=None):
     code, code_lines, attached_attributes = attribute_layout(source)
     processes_at_module = {"always", "always_ff", "always_comb", "always_latch"}
     flat_blocks = {"function": "flat_function", "generate": "flat_generate"}
-    # `package` 不计入缩进层级：包内直属项写顶格（eth_axis_pkg）或缩进一级（c2d_pkg）
-    # 都是工程里真实存在的写法，规则只要求**同一个包内一致**。因此包本身不加层级，
-    # 而是记住它第一个直属项的实际缩进，后续直属项与它对齐。
-    uncounted = {"head)", "flat_begin", "flat_panel)", "item", "package", *flat_blocks.values()}
+    # `package` 统一计入 1 级缩进（4 空格），与 module / interface 保持一致；
+    # 包内 parameter / localparam 仍使用工程固定列（第 17 列）。
+    uncounted = {"head)", "flat_begin", "flat_panel)", "item", *flat_blocks.values()}
     instance_starts = set()
     instance_closers = set()
     for start, panels in instances(source, code=code):
@@ -274,8 +273,6 @@ def indentation(source, module_rows=None, *, attributed_declarations=None):
     body_statement_indent = {}
     # 每个子程序体的声明头缩进，用于决定局部声明用绝对工程列还是「头 + 4」。
     sub_program_head = {}
-    # 每个 package 的基准缩进：取它第一个直属项的实际列位，之后全包按它对齐。
-    package_shift = {}
     for i, line in enumerate(code_lines):
         s = line.strip()
         if keyword := conditional.get(i):
@@ -437,26 +434,6 @@ def indentation(source, module_rows=None, *, attributed_declarations=None):
         elif i in instance_closers and not flat_panel_close:
             expected += 4
         prefix = line[:len(line) - len(line.lstrip(" \t"))]
-        # 包本身不贡献缩进层级：包内直属项写顶格（eth_axis_pkg 的 function）或缩进一级
-        # （c2d_pkg 的 typedef/function）都是工程里真实存在且自洽的写法。规则只要求
-        # **同一个包内一致**，因此以「包里第一个非固定列直属项的缩进」作为该包的基准。
-        #
-        # 固定列的行（参数、声明）本来就是绝对列位，不参与这个偏移。
-        fresh_package = False
-        if "package" in stack:
-            key_pkg = tuple(stack[:stack.index("package") + 1])
-            direct = stack[-1:] == ["package"]
-            if (key_pkg not in package_shift and not close and not fixed_column
-                    and not s.startswith("//") and direct):
-                # 这一行定义本包的基准：它自己就是基准，不参与偏移。
-                package_shift[key_pkg] = len(prefix.expandtabs(4))
-                fresh_package = True
-            if fresh_package:
-                expected = len(prefix.expandtabs(4))
-            elif not fixed_column and not sub_body_column:
-                # 包内其余行整体平移包基准；固定列（参数/声明）与子程序局部声明
-                # 都不平移 —— 前者是绝对列位，后者已经按声明头实际位置算过。
-                expected += package_shift.get(key_pkg, 0)
         if case_value_indent is not None and not close and s.endswith(";"):
             if len(prefix.expandtabs(4)) != case_value_indent:
                 yield Finding(source.starts[i], source.starts[i] + len(prefix),
@@ -1111,7 +1088,7 @@ _WRITE_CASE_NON_LABEL_RE = re.compile(
     r"\b(?:begin|end|endcase|if|else|for|foreach|while|repeat|forever|case[xz]?|assign|return)\b"
 )
 _WRITE_ASSIGN_RE = re.compile(
-    r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\])*[ \t]*(?P<op><=|=(?!=))"
+    r"(?P<target>[A-Za-z_]\w*)(?:[ \t]*\[[^\]\r\n]+\]|[ \t]*\.[ \t]*[A-Za-z_]\w*)*[ \t]*(?P<op><=|=(?!=))"
 )
 
 

@@ -20,18 +20,21 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 3×3 滑窗核心：2 条无复位 READ_FIRST 行缓存 + 写地址延迟一拍 + 三行同列对齐
 (* ram_style = "block" *) logic [PIX_W-1:0] lb0_mem [0:(1<<COL_W)-1];
 (* ram_style = "block" *) logic [PIX_W-1:0] lb1_mem [0:(1<<COL_W)-1];
-logic [PIX_W-1:0] r0_s1, r0_s2;
-logic [PIX_W-1:0] lb0_q0, lb0_q1;
-logic [PIX_W-1:0] lb1_q0, lb1_q1;
+logic [PIX_W-1:0] r0_s1;
+logic [PIX_W-1:0] r0_s2;
+logic [PIX_W-1:0] lb0_q0;
+logic [PIX_W-1:0] lb0_q1;
+logic [PIX_W-1:0] lb1_q0;
+logic [PIX_W-1:0] lb1_q1;
 logic [COL_W-1:0] col_addr_d1;
 logic             pix_en_d1;
-// 单口 READ_FIRST：非阻塞赋值同拍先读旧值再写新行，存储阵列严禁复位
+// MEM: 单口 READ_FIRST：非阻塞赋值同拍先读旧值再写新行，存储阵列严禁复位
 always_ff @(posedge i_clk) begin
     if (i_pix_en) begin
         lb0_q0 <= lb0_mem[i_col_addr];
@@ -52,20 +55,20 @@ always_ff @(posedge i_clk) begin
         r0_s1 <= i_row_cur;
     end
 end
-// 写地址与写使能延迟一拍，使 lb0_q0 写回 lb1_mem 时与读出列严格同址
+// PIPE: 写地址与写使能延迟一拍，使 lb0_q0 写回 lb1_mem 时与读出列严格同址
 always_ff @(posedge i_clk) begin
     col_addr_d1 <= i_col_addr;
 end
 always_ff @(posedge i_clk) begin
     pix_en_d1 <= i_pix_en;
 end
-// 第 2 条行缓存按延迟一拍的地址写入上一行像素，消除整行错列
+// MEM: 第 2 条行缓存按延迟一拍的地址写入上一行像素，消除整行错列
 always_ff @(posedge i_clk) begin
     if (pix_en_d1) begin
         lb1_mem[col_addr_d1] <= lb0_q0;
     end
 end
-// 第 2 拍输出寄存器：无复位、单扇出，吸收进 BRAM DOA_REG，三行同列对齐
+// PIPE: 第 2 拍输出寄存器：无复位、单扇出，吸收进 BRAM DOA_REG，三行同列对齐
 always_ff @(posedge i_clk) begin
     if (i_pix_en) begin
         lb0_q1 <= lb0_q0;
@@ -99,7 +102,7 @@ end
 ```
 
 - `V27`：跨时钟域同步寄存器声明必须标注 `(* ASYNC_REG = "TRUE" *)` 且不得复制。
-- `V9`：行缓存、输出寄存器与高扇出复制树必须各自单驱动，禁止多目标同块。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位分支独立优先，禁止把存储阵列复位与指针复位合并书写。
 - `V30a`/`V30d`：可综合 RTL 禁止 `initial` 初始化存储阵列与仿真延时语句。
 - `V32a`：禁止用组合逻辑门控时钟网络，时钟使能只走触发器 CE。
@@ -107,7 +110,7 @@ end
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，再迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，再迁入本片段并按 `V9` 隔离复位与无复位寄存器块。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. OOC 综合后执行 `fsk_wb.py doc update-synth`，核对 `run_synth.log` 中 `[Synth 8-6057]` 与 `[Synth 8-7052]` 均为 0。
 4. 检查 `high_fanout.rpt` 与 `control_sets.rpt`，确认高扇出控制树已分支复制且控制集受控。

@@ -28,15 +28,19 @@ COMMENT_TAGS = frozenset({
 })
 BLOCKING_COMMENT_TAGS = frozenset({"TODO", "FIXME", "NEC", "HACK", "TEMP", "DEBUG", "XXX"})
 COMMENT_TAG_RE = re.compile(r"^//[ \t]*([A-Z]{2,10}): (\S.*)$")
-CORE_RULES = tuple(
+HW_CRITICAL_RULES = tuple(
+    "R09 R16 R18 O02 V27 V28 V29a V29b V30a V30b V30c V30d V31 V32a V32b V33 V34 V35a V35b V35c".split()
+)
+HW_BOUNDED_WAIVABLE = frozenset("R09 R18 O02 V27 V28 V32b V33 V34".split())
+CORE_STYLE_RULES = tuple(
     "R01 R02 R03 R04 R05 R06 R07 R08 R19 R22 R23 R24 R25 R26 R27 R28 R29 R30 R32 R33 R34 "
     "R41 R43 R44 R46 R48 R49 R51 R52 R53 R59 R60 R61 R62 R63 "
     "V1 V2 V3 V5 V6 V7 V10 V10b V13 V15 V16a V16b V18 V25 N1 N2 N3 N4 N5 N6".split()
 )
+CORE_RULES = HW_CRITICAL_RULES + CORE_STYLE_RULES
 HABITS_RULES = tuple(
-    "P1 V9 V12 V14 V17 V20a V20b V21 V22 V22b V22c V23 V24 V26a V26b V27 V28 V29a V29b "
-    "V30a V30b V30c V30d V31 V32a V32b V33 V34 V35a V35b V35c "
-    "R09 R15 R16 R17 R18 R40a R40b R40c R40d R57 R65 F1 F2 O01 O02".split()
+    "P1 V9 V12 V14 V17 V20a V20b V21 V22 V22b V22c V23 V24 V26a V26b "
+    "R15 R17 R40a R40b R40c R40d R57 R65 F1 F2 O01".split()
 )
 RULE_GROUPS = {
     "V16": ("V16a", "V16b"),
@@ -48,7 +52,7 @@ RULE_GROUPS = {
     "V35": ("V35a", "V35b", "V35c"),
     "R40": ("R40a", "R40b", "R40c", "R40d"),
 }
-WAIVABLE_RULES = frozenset(HABITS_RULES)
+WAIVABLE_RULES = frozenset(HABITS_RULES) | HW_BOUNDED_WAIVABLE
 
 
 def normalize_rule_id(raw):
@@ -535,7 +539,7 @@ def run(argv=None, single=None):
     parser.add_argument("paths", nargs="*", type=Path, help="源码文件或目录")
     parser.add_argument("--root", type=Path, help="报告相对路径的基准，也是默认扫描位置")
     parser.add_argument("--rule", action="append", help="只运行所选规则，可重复指定")
-    parser.add_argument("--profile", choices=("core", "habits", "full"), help="选择排版结构检查(core)、编写习惯与防错检查(habits)或完整检查(full)")
+    parser.add_argument("--profile", choices=("hw", "core", "habits", "gate", "full"), help="选择硬件红线(hw)、核心门禁(core)、编写习惯(habits)、合并门禁(gate=core+habits)或完整检查(full)")
     parser.add_argument("--json", action="store_true", help="向标准输出写 JSON，仅显式指定 --output 时保存报告")
     parser.add_argument("--output", type=Path, help="指定报告文件，库内默认使用 logs，跨工程使用扫描根下的 build/tmp/format_tidy")
     parser.add_argument("--waivers", type=Path, help="已确认的局部例外 JSON 文件")
@@ -557,7 +561,13 @@ def run(argv=None, single=None):
     elif args.rule:
         ids = expand_rule_ids(args.rule)
     else:
-        ids = list(CORE_RULES if profile == "core" else HABITS_RULES if profile == "habits" else rules)
+        ids = list(
+            HW_CRITICAL_RULES if profile == "hw"
+            else CORE_RULES if profile == "core"
+            else HABITS_RULES if profile == "habits"
+            else (CORE_RULES + HABITS_RULES) if profile == "gate"
+            else rules
+        )
     active_ids = frozenset(ids)
     unknown = set(ids) - rules.keys()
     if unknown:

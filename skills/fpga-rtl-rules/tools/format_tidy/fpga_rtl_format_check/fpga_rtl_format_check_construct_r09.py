@@ -20,7 +20,7 @@ def check(source):
             if code == ".*":
                 yield Finding(a, b, "禁止在自有 RTL 例化中使用 `.*` 隐式通配端口连接，请显式逐端口命名连接。")
             elif code and not re.match(r"\.\s*\w+\s*\(",code):
-                yield Finding(a,b,"发现位置式、简写或通配连接，需核对工程配置。","review",None)
+                yield Finding(a,b,"禁止位置式或隐式简写端口连接，请显式逐端口写为 `.port(sig)`。")
 
 
 if __name__ == "__main__":

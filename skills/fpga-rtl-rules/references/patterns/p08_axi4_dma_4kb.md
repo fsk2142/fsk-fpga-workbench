@@ -18,7 +18,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 4KB 拆包常量：每拍字节数与单突发字节上限，全部定宽防截断
@@ -42,7 +42,7 @@ assign xfer_bytes      = (rem_bytes < {{(LEN_W-13){1'b0}}, lim_burst_bytes})
                          ? rem_bytes[12:0] : lim_burst_bytes;
 assign beat_cnt_m1     = (xfer_bytes >> BYTE_SHIFT) - 13'd1;
 assign calc_awlen      = beat_cnt_m1[7:0];
-// 在途计数器：AW 发射递增，B 响应回收递减
+// CTRL: 在途计数器：AW 发射递增，B 响应回收递减
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         os_cnt <= '0;
@@ -66,7 +66,7 @@ assign cmd_fifo_empty = (cmd_cnt == '0);
 assign cmd_awlen_head = (cmd_fifo_empty && i_aw_fire) ? calc_awlen
                       : (cmd_fifo_empty ? 8'd0 : cmd_awlen_mem[cmd_rptr]);
 assign w_burst_done   = i_w_fire && (w_beat_cnt == cmd_awlen_head);
-// CMD FIFO 有效条目计数：AW 入队加 1，W 末拍出队减 1
+// MEM: CMD FIFO 有效条目计数：AW 入队加 1，W 末拍出队减 1
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         cmd_cnt <= '0;
@@ -76,7 +76,7 @@ always_ff @(posedge i_clk) begin
         cmd_cnt <= cmd_cnt - 1'b1;
     end
 end
-// CMD FIFO 写指针：每笔 AW 写入 calc_awlen，到 MAX_OS 回绕避免覆盖未完成条目
+// MEM: CMD FIFO 写指针：每笔 AW 写入 calc_awlen，到 MAX_OS 回绕避免覆盖未完成条目
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         cmd_wptr <= '0;
@@ -88,13 +88,13 @@ always_ff @(posedge i_clk) begin
         end
     end
 end
-// CMD FIFO 数据写入：与写指针同拍写入对应槽位
+// MEM: CMD FIFO 数据写入：与写指针同拍写入对应槽位
 always_ff @(posedge i_clk) begin
     if (i_aw_fire) begin
         cmd_awlen_mem[cmd_wptr] <= calc_awlen;
     end
 end
-// CMD FIFO 读指针：W 通道末拍握手后弹出当前 awlen
+// MEM: CMD FIFO 读指针：W 通道末拍握手后弹出当前 awlen
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         cmd_rptr <= '0;
@@ -106,7 +106,7 @@ always_ff @(posedge i_clk) begin
         end
     end
 end
-// 软停机后仍补足当前突发剩余拍，末拍拉高 wlast 后停止
+// PIPE: 软停机后仍补足当前突发剩余拍，末拍拉高 wlast 后停止
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         w_beat_cnt <= 8'd0;
@@ -133,7 +133,7 @@ assign o_awlen = rem_bytes[7:0];
 assign o_wlast = (w_beat_cnt == o_awlen);
 ```
 
-- `V9`：`os_cnt`、CMD FIFO 读写指针、数据写入与 W 拍计数必须拆分为各自单驱动 `always_ff`。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位分支独立且优先，业务条件不得与复位条件合并。
 - `V28`：`LEN_W >= 13`，且 `$clog2` 前必须对 `BEAT_BYTES <= 1` 做边界保护，避免退化位宽。
 - `V34`：位宽强转使用带基数常量，禁止裸十进制强转。
@@ -141,7 +141,7 @@ assign o_wlast = (w_beat_cnt == o_awlen);
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并按 `V9` 隔离复位与无复位寄存器块。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖 4KB 边界附近、最大突发、软停机热复位与全部在途响应回收。
 4. 核对 `run.do` 输出与 `fsk_wb.py doc update-verif`，确认无 4KB 跨界协议错误。

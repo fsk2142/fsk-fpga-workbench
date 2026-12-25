@@ -24,7 +24,7 @@ module rtl_axis_datapath_template # (
 // 位宽单位为比特，合法值为正整数。
                 parameter   integer                                 DATA_W  =   32
     ) (
-// RST: 时钟与异步低有效复位
+// RST: 时钟与同步低有效复位
 // 在时钟正沿采样同步低有效复位。
     input       wire                                                i_clk,
     input       wire                                                i_rst_n,

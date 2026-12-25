@@ -1076,8 +1076,6 @@ class DepthAnalyzer:
                             loc,
                             f"时序模块输出端口 `{pname}` 的组合逻辑锥深度 {depth:.2f} LUT-eq > 1.5；"
                             "建议在输出端寄存以切断跨模块时序路径。",
-                            warning_level="info",
-                            status="review",
                         )
 
         # ---- M25 ---- (combinational ready/tready not gated by reset)
@@ -1145,8 +1143,6 @@ class DepthAnalyzer:
                     f"时序模块组合输出 `{pname}` 未与显式复位输入 "
                     f"{sorted(reset_names)} 门控；复位期间 ready/tready 可能保持高电平，"
                     "建议在输出表达式中显式与复位信号门控或改为寄存输出。",
-                    warning_level="info",
-                    status="review",
                 )
 
     def _has_comb_driver(self, final_env, locs, deps, key) -> bool:

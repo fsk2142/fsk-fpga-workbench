@@ -40,3 +40,8 @@ globs: "**/*"
 - 更新验证、综合、总控快照、变更和踩坑文档必须调用 `fsk_wb.py doc <subcommand>`，禁止自由发挥新建 `.md`。
 - 运行仿真/综合/板级 Vivado 优先调用 `fsk_wb.py run` 或模块内 `run_all.ps1` / `run_synth.ps1` / `run_vivado.ps1`，确保 0 泄漏。
 - 交付前必须运行 `fsk_wb.py doctor <root> --strict` 并通过（退出码 0）。
+
+## 与 AMD Ross / Vivado MCP 协同护栏
+
+- **主权声明**：凡工程存在 `.fpga-workbench.json`，源码风格、目录骨架与证据归档以 `fsk-fpga-workbench` 为唯一真源；任何经 AMD Ross / Vivado MCP / ChipScope MCP 建议修改的 RTL/XDC，落盘后必须回流通过 `fsk_wb.py gate --fix` 与 `fsk_wb.py doctor --strict`。
+- **Vivado MCP 防目录污染**：通过 Vivado MCP 执行 Tcl、配置 IP 或打开工程/DCP 时，必须先将 Vivado 工作目录切换至 `<subsys>/build/<mod>/...`（或外部临时构建目录），严禁在模块源码目录或仓库根目录直接触发 Vivado MCP，避免残留 `.Xil/`、`vivado.log`、`vivado.jou` 触发 `doctor` D1 违例。

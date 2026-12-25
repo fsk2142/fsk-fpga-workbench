@@ -23,7 +23,7 @@ def check(source):
             if opening[1]=="always_comb" and op=="<=":
                 yield Finding(stop-2,stop,f"组合过程向 {name} 写入应用阻塞赋值。")
             elif opening[1]=="always_ff" and op=="=" and not local:
-                yield Finding(start,stop,f"时序过程的 {name} 使用阻塞赋值，需确认是否为局部临时量。","review",None)
+                yield Finding(start,stop,f"时序过程 `always_ff` 禁止对非局部信号 `{name}` 使用阻塞赋值 `=`，请改用非阻塞赋值 `<=` 或声明块内局部临时变量。")
 
 
 if __name__ == "__main__":

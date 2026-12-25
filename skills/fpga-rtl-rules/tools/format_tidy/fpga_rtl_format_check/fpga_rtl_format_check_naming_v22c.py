@@ -6,9 +6,10 @@ from collections import defaultdict
 import re
 
 from fpga_rtl_format_common import Finding, run
-from fpga_rtl_format_check_naming_v22 import DECLARATION, SINGLE_BIT_RANGE, family
+from fpga_rtl_format_check_naming_v22 import SINGLE_BIT_RANGE, family
 from fpga_rtl_format_check_naming_v22b import (
     DATA_STEM_RE,
+    REG_DECLARATION,
     _classify_write,
     _collect_signal_drives,
     _stems_compatible,
@@ -37,7 +38,7 @@ def _is_axis_sideband(name, upstreams):
 def check(source):
     """拦截非打拍寄存器滥用 _d/_stageN_d 后缀（FSK 单一语义口径）。"""
     units, comb_assign, comb_proc, clocked_writes, unpacked_arrays = _collect_signal_drives(source)
-    for declaration in DECLARATION.finditer(source.code):
+    for declaration in REG_DECLARATION.finditer(source.code):
         name = declaration["name"]
         if not D_SUFFIX_RE.search(name):
             continue
@@ -101,8 +102,12 @@ def check(source):
             )
             continue
 
-        ranges = re.findall(r"\[[^\]]+\]", declaration["width"])
-        is_single_bit = all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)
+        ranges = re.findall(r"\[[^\]]+\]", declaration["width"] or "")
+        is_single_bit = (
+            not declaration["custom"]
+            and not declaration["unpacked"]
+            and all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)
+        )
         stem = family(name)
         is_data_stem = bool(DATA_STEM_RE.search(stem))
         upstreams = list(dict.fromkeys(kinds["single_copy"]))
@@ -128,9 +133,8 @@ def check(source):
 
         yield Finding(
             *declaration.span("name"),
-            f"`{name}` 采样不同词根信号 `{upstreams[0]}`，请核对是否为数据打拍副本或应改为裸语义名。",
-            "review",
-            None,
+            f"`{name}` 采样不同词根信号 `{upstreams[0]}`，非同信号数据打拍副本；"
+            "请改用同词根打拍名或去掉 `_d` 使用裸语义名（确属特殊例外请加 `// WAIVE[V22c]:`）。",
         )
 
 

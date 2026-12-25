@@ -13,4 +13,4 @@ description: "核对子系统集成、板级参考工程、定版清单或交接
 - `README.md`、`doc/impl.md`、`doc/board_bringup.md` 实行原地覆盖写，禁止新建带日期的过程流水账 `.md`；板级实现后调用 `fsk_wb.py doc update-impl <board_prj>` 自动回填 `doc/impl.md`，实板测试证据记入 `doc/board_bringup.md` 第 2 节基线表，修订历史记入 `README.md` 第 3 节，踩坑记录记入 `doc/pitfalls.md`。
 - 交付前必须运行 `fsk_wb.py status <subsystem> --check` 与 `fsk_wb.py doctor <subsystem> --strict`，确认全部模块 `core` 与 `habits` 门禁通过、证据最新且无卫生违规。
 - 子系统拼装、公共包升级、功耗审查或上板发布前热复位签核时，按需读取 [子系统集成、功耗与热复位手册](references/subsystem-integration-power-reset.md)，并执行 `fsk_wb.py doc update-impl <board_prj> --release` 核对发布审计清零项。
-- 首次上电 Bring-up、无污染 ILA/VIO 挂载与发布前调试资产拆除时，按 [板级 Bring-up 与无污染在线调试 SOP](references/board-bringup-ila-sop.md) 四阶段执行。
+- 首次上电 Bring-up、无污染 ILA/VIO 挂载与发布前调试资产拆除时，按 [板级 Bring-up 与无污染在线调试 SOP](references/board-bringup-ila-sop.md) 四阶段执行；若宿主已挂载 AMD Ross 的 `hw-ila-debug`/`hw-vio-debug` 或 Vivado/ChipScope MCP，可先读常驻 CSR，确需抓波时再通过其动态配置触发与抓数，调试结束后必须拆清全部调试核并通过 `doc update-impl --release` 签核。

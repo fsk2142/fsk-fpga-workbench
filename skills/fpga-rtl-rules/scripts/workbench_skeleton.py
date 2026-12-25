@@ -69,8 +69,12 @@ def _doc_stub(name: str, doc_name: str) -> str:
             f"- **总结论**：未运行 ｜ **更新日期**：{today} ｜ `rtl_sha256: pending`\n\n"
             "| 检查项 | 结论 | 关键指标 | 工具 | 证据 |\n"
             "| --- | --- | --- | --- | --- |\n"
-            "| RTL 格式 (`core`) | 未运行 | - | fsk_wb | [rtl/](../rtl/) |\n"
+            "| RTL 格式与硬件门禁 (`core`) | 未运行 | - | fsk_wb | [rtl/](../rtl/) |\n"
             "| RTL 习惯 (`habits`) | 未运行 | - | fsk_wb | [rtl/](../rtl/) |\n"
+            "| 功能仿真 | 未运行 | - | QuestaSim | [verif.md](../verif/verif.md) |\n"
+            "| 覆盖率 | 未运行 | - | vcover | [verif.md](../verif/verif.md) |\n"
+            "| OOC 综合与时序 | 未运行 | - | Vivado | [synth.md](../synth/synth.md) |\n"
+            "| CDC 检查 | 未运行 | - | Vivado | [synth.md](../synth/synth.md) |\n"
         )
     if doc_name == "verif.md":
         return (

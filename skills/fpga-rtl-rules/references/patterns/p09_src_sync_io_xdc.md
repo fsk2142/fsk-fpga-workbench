@@ -19,14 +19,14 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 接收侧双沿采样：按位 IDDR 将 DDR 总线拆成上下半拍，再寄存到单沿域
 (* IOB = "TRUE" *) logic [7:0] rxd_rise_s1;
 logic [3:0] rxd_ddr_rise;
 logic [3:0] rxd_ddr_fall;
-// 单沿输出寄存器：直接采样 IDDR 的上下半拍，IOB 与引脚间禁止组合逻辑
+// PIPE: 单沿输出寄存器：直接采样 IDDR 的上下半拍，IOB 与引脚间禁止组合逻辑
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         rxd_rise_s1 <= 8'd0;
@@ -36,7 +36,7 @@ always_ff @(posedge i_clk) begin
 end
 // IDDR 按位例化：SAME_EDGE_PIPELINED 消除半拍分离，Q1/Q2 分别接上下半拍
 generate
-    for (genvar g_i = 0; g_i < 4; g_i++) begin : gen_rxd_iddr
+    for (genvar g_i = 0; g_i < 4; g_i++) begin : g_rxd_iddr
         IDDR #(
             .DDR_CLK_EDGE("SAME_EDGE_PIPELINED"),
             .INIT_Q1(1'b0),
@@ -103,7 +103,7 @@ set_output_delay -clock rgmii_tx_clk_out -max 1.0 [get_ports {o_rgmii_txd[*]}]
 ```
 
 - `V32a`：禁止用组合逻辑门控时钟，时钟使能只走触发器 CE。
-- `V9`：接收寄存器、发送寄存器与复位同步器各自单驱动 `always_ff`。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `R16`：边沿过程用 `<=`，组合赋值用 `=`，禁止混用。
 - `V30a`/`V30d`：可综合 RTL 禁止使用 `initial` 与仿真延时语句。
 

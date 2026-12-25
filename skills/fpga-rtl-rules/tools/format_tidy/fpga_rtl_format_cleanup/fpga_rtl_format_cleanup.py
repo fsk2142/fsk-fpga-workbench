@@ -26,11 +26,12 @@ from fpga_rtl_format_common import (
 )
 from fpga_rtl_format_cleanup_common import Source, inspect, load_fixers, load_rules
 
-# 先统一文件编码和行尾，再处理段落空行、记号留白、列对齐和注释。
+# 先统一文件编码和行尾，再处理段框、段落空行、记号留白、列对齐和注释。
 ORDER = (
     "R61", "R02", "V16a", "V16b",
-    "R03", "R22", "R33",
+    "N6", "R03", "R22", "R33",
     "R23", "R24", "R26", "R27", "R28",
+    "R41", "R43", "R44", "R46", "R60",
     "R06", "R07", "R08", "R29", "R34", "R59",
     "R63", "V15", "V25", "V34",
 )
@@ -62,52 +63,111 @@ def syntax_signature(source):
     return code, protected, line_macros
 
 
+def _step_signature_ok(source, updated, fixer):
+    if not updated.eligible or updated.encoding_error is not None:
+        return False, "作者、有效记号或词法保护区发生变化"
+    if getattr(fixer, "ALLOW_TOKEN_REWRITE", False):
+        _, orig_prot, orig_line_macros = syntax_signature(source)
+        _, new_prot, new_line_macros = syntax_signature(updated)
+        if orig_prot != new_prot or orig_line_macros != new_line_macros:
+            return False, "词法保护区或 __LINE__ 行号发生变化"
+        return True, None
+    if syntax_signature(source) != syntax_signature(updated):
+        return False, "作者、有效记号或词法保护区发生变化"
+    return True, None
+
+
+def _verify_batch(original, updated, rules, fixers, selected, changed):
+    before, after = confirmed(original, rules), confirmed(updated, rules)
+    if increased := sorted((after - before).keys()):
+        return "新增严重警告：" + "、".join(increased)
+    before_gen, after_gen = confirmed(original, rules, "general"), confirmed(updated, rules, "general")
+    if increased_gen := sorted((after_gen - before_gen).keys()):
+        return "新增一般警告：" + "、".join(increased_gen)
+    if incomplete := [rid for rid in changed if after[rid] > 0 and after[rid] >= before[rid]]:
+        return "目标严重警告未减少：" + "、".join(incomplete)
+    if unstable := [rid for rid in selected if after[rid] and fixers[rid].fix(updated.raw, updated.suffix) != updated.raw]:
+        return "重复整理仍会改动：" + "、".join(unstable)
+    return None
+
+
+def _prepare_best_effort(raw, path, rules, fixers, selected, *, project=None):
+    """逐规则安全试修回退：单条规则若引发冲突则仅跳过该条，保留其余无冲突机械整理。"""
+    cur = raw
+    committed = []
+    for rid in selected:
+        cur_src = Source(cur, path.suffix, path)
+        cur_src.project_root = project
+        if not confirmed(cur_src, {rid: rules[rid]})[rid]:
+            continue
+        adjusted = fixers[rid].fix(cur, path.suffix)
+        if adjusted == cur:
+            continue
+        step_src = Source(adjusted, path.suffix, path)
+        step_src.project_root = project
+        sig_ok, _ = _step_signature_ok(cur_src, step_src, fixers[rid])
+        if not sig_ok:
+            continue
+        if _verify_batch(cur_src, step_src, rules, fixers, [rid], [rid]) is None:
+            cur = adjusted
+            committed.append(rid)
+    return cur, committed
+
+
 def prepare(raw, path, rules, fixers, selected, *, project=None):
-    """在内存中整理并复核，返回待写入内容和已修规则。"""
+    """在内存中整理并复核，返回待写入内容和已修规则；多规则冲突时自动回退为单规则最佳努力提交。"""
     original = Source(raw, path.suffix, path)
     original.project_root = project
     if not original.eligible or original.encoding_error is not None:
         return raw, (), None
     new = raw
     changed = []
+    sig_problem = None
     for rid in selected:
         source = Source(new, path.suffix, path)
         if not confirmed(source, {rid: rules[rid]})[rid]:
             continue
         adjusted = fixers[rid].fix(new, path.suffix)
         if adjusted != new:
-            changed.append(rid)
             step_updated = Source(adjusted, path.suffix, path)
             step_updated.project_root = project
-            if not step_updated.eligible or step_updated.encoding_error is not None:
-                return raw, changed, "作者、有效记号或词法保护区发生变化"
-            if getattr(fixers[rid], "ALLOW_TOKEN_REWRITE", False):
-                _, orig_prot, orig_line_macros = syntax_signature(source)
-                _, new_prot, new_line_macros = syntax_signature(step_updated)
-                if orig_prot != new_prot or orig_line_macros != new_line_macros:
-                    return raw, changed, "词法保护区或 __LINE__ 行号发生变化"
-            elif syntax_signature(source) != syntax_signature(step_updated):
-                return raw, changed, "作者、有效记号或词法保护区发生变化"
+            sig_ok, err = _step_signature_ok(source, step_updated, fixers[rid])
+            if not sig_ok:
+                sig_problem = err
+                if len(selected) == 1:
+                    return raw, [rid], err
+                break
+            changed.append(rid)
             new = adjusted
+    if sig_problem is not None:
+        be_raw, be_changed = _prepare_best_effort(raw, path, rules, fixers, selected, project=project)
+        if be_changed:
+            return be_raw, be_changed, None
+        return raw, changed, sig_problem
     if not changed:
         return raw, (), None
     updated = Source(new, path.suffix, path)
     updated.project_root = project
     if not updated.eligible or updated.encoding_error is not None:
+        if len(selected) > 1:
+            be_raw, be_changed = _prepare_best_effort(raw, path, rules, fixers, selected, project=project)
+            if be_changed:
+                return be_raw, be_changed, None
         return raw, changed, "作者、有效记号或词法保护区发生变化"
     if not any(getattr(fixers[rid], "ALLOW_TOKEN_REWRITE", False) for rid in changed):
         if syntax_signature(original) != syntax_signature(updated):
+            if len(selected) > 1:
+                be_raw, be_changed = _prepare_best_effort(raw, path, rules, fixers, selected, project=project)
+                if be_changed:
+                    return be_raw, be_changed, None
             return raw, changed, "作者、有效记号或词法保护区发生变化"
-    before, after = confirmed(original, rules), confirmed(updated, rules)
-    if increased := sorted((after - before).keys()):
-        return raw, changed, "新增严重警告：" + "、".join(increased)
-    before_gen, after_gen = confirmed(original, rules, "general"), confirmed(updated, rules, "general")
-    if increased_gen := sorted((after_gen - before_gen).keys()):
-        return raw, changed, "新增一般警告：" + "、".join(increased_gen)
-    if incomplete := [rid for rid in changed if after[rid] > 0 and after[rid] >= before[rid]]:
-        return raw, changed, "目标严重警告未减少：" + "、".join(incomplete)
-    if unstable := [rid for rid in selected if after[rid] and fixers[rid].fix(new, path.suffix) != new]:
-        return raw, changed, "重复整理仍会改动：" + "、".join(unstable)
+    problem = _verify_batch(original, updated, rules, fixers, selected, changed)
+    if problem is not None:
+        if len(selected) > 1:
+            be_raw, be_changed = _prepare_best_effort(raw, path, rules, fixers, selected, project=project)
+            if be_changed:
+                return be_raw, be_changed, None
+        return raw, changed, problem
     return new, changed, None
 
 

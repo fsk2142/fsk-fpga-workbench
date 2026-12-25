@@ -29,10 +29,7 @@ def fold_opening(source, opening, operand):
     tail = left[operator.start(2):] + " " + right
     eol = source.lines[first][len(source.lines[first].rstrip("\r\n")):]
     candidate = apply_edits(source, [(base+operator.start(), operand, eol + left[operator.start(2):] + " ")])
-    bases = {}
-    column = targets(Source(candidate, source.suffix), None, None, bases).get(first+1)
-    # 两族写法都合规，这里固定选「基准列」——与库内多数写法一致，也让结果可复现。
-    column = bases.get(first+1, column)
+    column = targets(Source(candidate, source.suffix)).get(first+1)
     if column is not None and len((" "*column + tail).expandtabs(4)) <= 128:
         return [(base+operator.start(), operand, eol + " "*column + left[operator.start(2):] + " ")]
     return []
@@ -96,7 +93,7 @@ def fix(raw, ext=".sv"):
     for row, expected in targets(
         source, None, None, bases, exact, inline_questions, None, op_rhs_gaps, lead_gaps
     ).items():
-        expected = exact.get(row, bases.get(row, expected))
+        expected = exact.get(row, expected)
         code = source.code_lines[row]
         prefix = re.match(r"[ \t]*", source.lines[row])[0]
         if code.startswith(prefix) and code[len(prefix):].strip() and not code[len(prefix)].isspace():

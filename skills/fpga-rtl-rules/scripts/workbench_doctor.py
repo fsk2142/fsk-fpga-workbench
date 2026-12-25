@@ -1472,8 +1472,13 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                     if "_top_prj/" in p or p.startswith("rtl/"):
                         _add_issue(issues, "D3", "ERROR", p, f"板级工程存在兄弟子系统 RTL 镜像拷贝 '{filename}'。")
 
-    # D7: RTL core & habits check
+    # D7: RTL core (hw-critical + core style) & habits check
     if not skip_core:
+        hw_critical = frozenset({
+            "R09", "R16", "R18", "O02", "V27", "V28", "V29a", "V29b",
+            "V30a", "V30b", "V30c", "V30d", "V31", "V32a", "V32b",
+            "V33", "V34", "V35a", "V35b", "V35c",
+        })
         for profile in ("core", "habits"):
             proc = subprocess.run(
                 python_command(CHECK, ("--profile", profile, "--root", root, "--json", root)),
@@ -1488,6 +1493,8 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                     if rec.get("status") != "checked":
                         continue
                     for rule in rec.get("rules", []):
+                        rid = rule.get("rule_id")
+                        tag = "hw" if (profile == "core" and rid in hw_critical) else profile
                         for f in rule.get("findings", []):
                             if f.get("warning_level") == "serious":
                                 _add_issue(
@@ -1495,7 +1502,7 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                                     "D7",
                                     "ERROR",
                                     rec.get("path", "-"),
-                                    f"[{profile}:{rule.get('rule_id')}] L{f.get('start', {}).get('line', 1)}: {f.get('reason', '')}",
+                                    f"[{tag}:{rid}] L{f.get('start', {}).get('line', 1)}: {f.get('reason', '')}",
                                 )
                             elif f.get("status") in {"review", "unresolved"}:
                                 _add_issue(
@@ -1503,7 +1510,7 @@ def run_doctor(root: Path, strict: bool = False, as_json: bool = False, skip_cor
                                     "D7",
                                     "WARN" if profile == "core" else "INFO",
                                     rec.get("path", "-"),
-                                    f"[{profile}:{rule.get('rule_id')}] L{f.get('start', {}).get('line', 1)}: {f.get('reason', '')}",
+                                    f"[{tag}:{rid}] L{f.get('start', {}).get('line', 1)}: {f.get('reason', '')}",
                                 )
 
     if semantic:

@@ -110,7 +110,7 @@ class PostEditHookTest(unittest.TestCase):
             self.assertIsNotNone(re.fullmatch(self.handler["matcher"], name))
         for name in ("apply_patch", "run_command", "view_file", "mcp_write_to_file"):
             self.assertIsNone(re.fullmatch(self.handler["matcher"], name))
-        self.assertEqual(self.handler["hooks"][0]["timeout"], 15)
+        self.assertEqual(self.handler["hooks"][0]["timeout"], 25)
 
     def test_serious_diagnostics_include_workspace_relative_file_and_line(self):
         path = self.write("mod x/rtl/bad.v")
@@ -251,6 +251,50 @@ class PostEditHookTest(unittest.TestCase):
         self.assertTrue(json.loads(stderr)["diagnostics"])
         self.assertEqual(self.run_hook(self.invocation(), invocation=True), ({}, ""))
         self.assertEqual(list(self.workspace.rglob("*")), before)
+
+    def test_hook_folds_auto_tidy_rules_and_prioritizes_hw_critical(self):
+        clean_template = (
+            PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv"
+        ).read_text(encoding="utf-8")
+        # Introduce 1 HW_CRITICAL error (R16 blocking '=' in always_ff) + multiple auto-tidyable format errors (V16b/R08)
+        mixed = clean_template.replace(
+            "        data_d <= i_data;",
+            "        data_d = i_data;   ",
+            1,
+        ).replace(
+            "assign o_data   =   data_d;",
+            "assign o_data=data_d;   ",
+            1,
+        )
+        target = self.write("mod/rtl/mixed_fold.sv", mixed.encode("utf-8"))
+        self.assertEqual(self.run_hook(self.event(target)), ({}, ""))
+        feedback, stderr = self.run_hook(self.invocation(), invocation=True)
+        self.assertEqual(stderr, "")
+        problems = json.loads(
+            feedback["injectSteps"][0]["systemMessage"]["systemMessage"].split("\n", 1)[1]
+        )["diagnostics"]
+        rules = [item["rule"] for item in problems]
+        self.assertIn("R16", rules, problems)
+        self.assertIn("TIDY", rules, problems)
+        self.assertNotIn("V16b", rules, problems)
+        self.assertNotIn("R08", rules, problems)
+        self.assertLess(rules.index("R16"), rules.index("TIDY"), problems)
+        self.assertEqual(rules.count("TIDY"), 1, problems)
+
+    def test_hook_uses_mild_info_tone_when_only_tidy_items_remain(self):
+        clean_template = (
+            PLUGIN / "skills/fpga-rtl-rules/assets/templates/rtl_register_template.sv"
+        ).read_text(encoding="utf-8")
+        tidy_only = clean_template.replace("assign o_data   =   data_d;", "assign o_data=data_d;   ", 1)
+        target = self.write("mod/rtl/tidy_only.sv", tidy_only.encode("utf-8"))
+        self.assertEqual(self.run_hook(self.event(target)), ({}, ""))
+        feedback, stderr = self.run_hook(self.invocation(), invocation=True)
+        self.assertEqual(stderr, "")
+        message = feedback["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("post-edit note (info)", message)
+        self.assertNotIn("found serious violations", message)
+        problems = json.loads(message.split("\n", 1)[1])["diagnostics"]
+        self.assertEqual([item["rule"] for item in problems], ["TIDY"])
 
 
 if __name__ == "__main__":

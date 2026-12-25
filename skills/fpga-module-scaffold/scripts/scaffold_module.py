@@ -200,7 +200,7 @@ def render_rtl(name, domains, template, rtl_template):
             "// 各时钟域独立在正沿清零或采样，未使能时保持输出。",
         )
 
-    ports_start = text.index("// RST: 时钟与异步低有效复位")
+    ports_start = text.index("// RST: 时钟与同步低有效复位")
     ports_end = text.index("\n    );", ports_start)
     ports = ",\n\n".join(expand_domains(text[ports_start:ports_end], domains))
     text = text[:ports_start] + ports + text[ports_end:]

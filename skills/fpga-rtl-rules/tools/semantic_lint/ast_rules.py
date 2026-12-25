@@ -1342,8 +1342,6 @@ class AstRuleRunner:
                             loc,
                             f"always_comb 的 for 循环体内同时读写同一数组/向量 '{getattr(sym, 'name', '')}'，"
                             "可能综合为 O(N) 循环携带组合链；建议改为树形归约或插入流水寄存器。",
-                            warning_level="info",
-                            status="review",
                         )
 
     def rule_m14(self):

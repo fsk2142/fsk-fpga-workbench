@@ -19,106 +19,105 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入后按 `V9` 严格隔离有复位控制位与无复位数据载荷。
 
 ```systemverilog
-// 滑窗缓冲与定宽计数：容量覆盖输入整拍与输出整拍
+// CFG: 滑窗缓冲与定宽计数容量参数
 localparam int unsigned ACC_BYTES = IN_BYTES + OUT_BYTES;
 localparam int unsigned CNT_W = $clog2(ACC_BYTES + 1);
-// 接收上限预留输入整拍空间（ACC_BYTES - IN_BYTES），保证 acc_cnt 不溢出回绕
 localparam logic [CNT_W-1:0] ROOM_LIMIT =
     ACC_BYTES[CNT_W-1:0] - IN_BYTES[CNT_W-1:0];
-logic [ACC_BYTES*8-1:0] acc_data;
+// DATA: 滑窗字节槽、紧凑输入与输出寄存信号
+logic [7:0]             acc_byte [0:ACC_BYTES-1];
 logic [ACC_BYTES-1:0]   acc_keep;
 logic [CNT_W-1:0]       acc_cnt;
 logic                   last_pend;
-logic [OUT_BYTES*8-1:0] m_tdata_reg;
-logic [OUT_BYTES-1:0]   m_tkeep_reg;
-logic                   m_tlast_reg;
-logic                   m_tvalid_reg;
+logic [7:0]             compact_byte [0:IN_BYTES-1];
+logic [CNT_W-1:0]       in_nbytes;
+logic [OUT_BYTES*8-1:0] out_tdata;
+logic [OUT_BYTES-1:0]   out_tkeep;
+logic                   out_tlast;
+logic                   out_tvalid;
 logic                   emit_full;
 logic                   emit_flush;
 logic                   emit_beat;
 logic                   out_load;
 logic                   s_fire;
 logic                   last_beat;
-// 发射条件：满输出拍或 tlast 后不足一拍的残留字节 Flush（二者严格互斥，不丢尾拍）
+logic [CNT_W-1:0]       base_cnt;
+// CTRL: 发射、真末拍与滑窗基址条件（emit_full 与 emit_flush 互斥）
 assign emit_full  = (acc_cnt >= OUT_BYTES[CNT_W-1:0]);
 assign emit_flush = last_pend && (acc_cnt != '0) && (acc_cnt < OUT_BYTES[CNT_W-1:0]);
-assign out_load   = !m_tvalid_reg || i_m_tready;
+assign out_load   = !out_tvalid || i_m_tready;
 assign emit_beat  = out_load && (emit_full || emit_flush);
 assign s_fire     = i_s_tvalid && o_s_tready;
-// 真末拍：Flush 拍，或 tlast 后恰好装满的最后一个整拍
-assign last_beat  = last_pend && (emit_flush ||
-                    (emit_full && (acc_cnt == OUT_BYTES[CNT_W-1:0])));
-// 输出寄存器：m_axis_tvalid 不依赖 m_axis_tready
-always_ff @(posedge i_clk) begin
-    if (!i_rst_n) begin
-        m_tvalid_reg <= 1'b0;
-    end else if (out_load) begin
-        m_tvalid_reg <= emit_full || emit_flush;
-    end
-end
-// 输出数据：仅在装载拍更新
-always_ff @(posedge i_clk) begin
-    if (out_load) begin
-        m_tdata_reg <= acc_data[OUT_BYTES*8-1:0];
-    end
-end
-// 输出 keep：仅在装载拍更新
-always_ff @(posedge i_clk) begin
-    if (out_load) begin
-        m_tkeep_reg <= acc_keep[OUT_BYTES-1:0];
-    end
-end
-// 输出 tlast：仅在装载拍更新，且只在真末拍拉高，避免提前或重复
-always_ff @(posedge i_clk) begin
-    if (!i_rst_n) begin
-        m_tlast_reg <= 1'b0;
-    end else if (out_load) begin
-        m_tlast_reg <= last_beat;
-    end
-end
-// 稀疏 tkeep 紧凑：按字节前缀求和计算每个有效字节的落位
+assign last_beat  = last_pend && (emit_flush || (emit_full && (acc_cnt == OUT_BYTES[CNT_W-1:0])));
+assign base_cnt   = emit_beat ? (emit_flush ? '0 : (acc_cnt - OUT_BYTES[CNT_W-1:0])) : acc_cnt;
+// DATA: 稀疏 tkeep 独立字节前缀求和左对齐紧凑（无跨迭代累加链与动态宽移位）
 always_comb begin
-    for (int b = 0; b < IN_BYTES; b++) begin
-        compact_data[b*8 +: 8] =
-            i_s_tkeep[b] ? i_s_tdata[b*8 +: 8] : 8'd0;
-    end
-end
-// 有效字节计数：并行 popcount 加法树求 in_nbytes，避免串行长链
-assign in_nbytes = popcount_keep(i_s_tkeep);
-// 滑窗更新：同时处理发射消耗与同拍输入（s_fire 时 !last_pend 故必为整拍 emit_full），纯 Flush 归零防下溢
-always_ff @(posedge i_clk) begin
-    if (!i_rst_n) begin
-        acc_cnt <= '0;
-    end else if (emit_beat && s_fire) begin
-        acc_cnt <= acc_cnt - OUT_BYTES[CNT_W-1:0] + in_nbytes[CNT_W-1:0];
-    end else if (emit_beat) begin
-        if (emit_flush) begin
-            acc_cnt <= '0;
-        end else begin
-            acc_cnt <= acc_cnt - OUT_BYTES[CNT_W-1:0];
+    in_nbytes = popcount_keep(i_s_tkeep);
+    for (int unsigned dst = 0; dst < IN_BYTES; dst++) begin
+        compact_byte[dst] = 8'd0;
+        for (int unsigned src = 0; src < IN_BYTES; src++) begin
+            if (i_s_tkeep[src] && (prefix_popcount(i_s_tkeep, src) == dst[CNT_W-1:0])) begin
+                compact_byte[dst] = i_s_tdata[src*8 +: 8];
+            end
         end
-    end else if (s_fire) begin
-        acc_cnt <= acc_cnt + in_nbytes[CNT_W-1:0];
     end
 end
-// tlast 挂起标志：仅当真有字节待 Flush 时锁存，空尾拍直接干净丢弃不死锁
+// CTRL: 输出有效、末拍、有效字节计数与挂起标志（同复位策略原子更新）
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
-        last_pend <= 1'b0;
-    end else if (s_fire && i_s_tlast && ((in_nbytes != '0) || (acc_cnt != '0))) begin
-        last_pend <= 1'b1;
-    end else if (m_tvalid_reg && i_m_tready && m_tlast_reg) begin
-        last_pend <= 1'b0;
+        out_tvalid <= 1'b0;
+        out_tlast  <= 1'b0;
+        acc_cnt    <= '0;
+        last_pend  <= 1'b0;
+    end else begin
+        if (out_load) begin
+            out_tvalid <= emit_full || emit_flush;
+            out_tlast  <= last_beat;
+        end
+        if (emit_beat && s_fire) begin
+            acc_cnt <= acc_cnt - OUT_BYTES[CNT_W-1:0] + in_nbytes;
+        end else if (emit_beat) begin
+            acc_cnt <= emit_flush ? '0 : (acc_cnt - OUT_BYTES[CNT_W-1:0]);
+        end else if (s_fire) begin
+            acc_cnt <= acc_cnt + in_nbytes;
+        end
+        if (s_fire && i_s_tlast && ((in_nbytes != '0) || (acc_cnt != '0))) begin
+            last_pend <= 1'b1;
+        end else if (out_tvalid && i_m_tready && out_tlast) begin
+            last_pend <= 1'b0;
+        end
     end
 end
-// 复位期与 Flush 等待期严格拉低上游 ready，容量守卫保证 acc_cnt 不越界
+// DATA: 逐字节槽滑窗与输出载荷更新（无复位数据块，编译期防越界且未使用高位显式清零）
+always_ff @(posedge i_clk) begin
+    if (out_load) begin
+        for (int unsigned k = 0; k < OUT_BYTES; k++) begin
+            out_tdata[k*8 +: 8] <= acc_byte[k];
+            out_tkeep[k]        <= (k[CNT_W-1:0] < acc_cnt);
+        end
+    end
+    for (int unsigned i = 0; i < ACC_BYTES; i++) begin
+        if (i[CNT_W-1:0] < base_cnt) begin
+            acc_byte[i] <= (emit_beat && ((i + OUT_BYTES) < ACC_BYTES)) ? acc_byte[i + OUT_BYTES] : acc_byte[i];
+            acc_keep[i] <= 1'b1;
+        end else if (s_fire && ((i[CNT_W-1:0] - base_cnt) < in_nbytes)) begin
+            acc_byte[i] <= compact_byte[i[CNT_W-1:0] - base_cnt];
+            acc_keep[i] <= 1'b1;
+        end else begin
+            acc_byte[i] <= 8'd0;
+            acc_keep[i] <= 1'b0;
+        end
+    end
+end
+// IO: 上游反压受复位与 Flush 门控，输出直连寄存器
 assign o_s_tready = i_rst_n && !last_pend && (acc_cnt <= ROOM_LIMIT);
-assign o_m_tvalid = m_tvalid_reg;
-assign o_m_tdata  = m_tdata_reg;
-assign o_m_tkeep  = m_tkeep_reg;
+assign o_m_tvalid = out_tvalid;
+assign o_m_tdata  = out_tdata;
+assign o_m_tkeep  = out_tkeep;
+assign o_m_tlast  = out_tlast;
 ```
 
 - `COMPACT_SPARSE=1` 时先紧凑有效字节再写入滑窗；仅尾拍非满宽场景可关掉紧凑逻辑省一级组合。
@@ -132,14 +131,14 @@ assign o_m_tvalid = (acc_cnt >= OUT_BYTES) && i_m_tready;
 assign o_m_tlast  = i_s_tlast;
 ```
 
-- `V9`：输出有效位、载荷寄存器与计数寄存器必须各自单驱动 `always_ff`。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位分支独立且优先，业务条件不得与复位条件合并。
 - `V28`：`$clog2` 前必须保证深度下界，避免退化位宽。
 - `V23`：`if/else` 分支必须使用 `begin/end`，禁止单行裸语句。
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成十节骨架，迁入本片段并隔离复位/无复位寄存器块。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖非整数比位宽、稀疏 `tkeep`、单拍包与 `tlast` 后随机反压。
 4. 确认 `m_axis_tvalid` 不组合依赖 `m_axis_tready`，且 Flush 阶段不接收下一帧。

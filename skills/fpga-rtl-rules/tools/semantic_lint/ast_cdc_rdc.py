@@ -214,10 +214,28 @@ class CdcRdcAnalyzer:
                     lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
                 except OSError:
                     lines = []
-                for idx in (line - 1, line - 2, line - 3):
-                    if 0 <= idx < len(lines) and _ASYNC_REG_LINE_RE.search(lines[idx]):
+                decl_idx = line - 1
+                if 0 <= decl_idx < len(lines):
+                    decl_code = lines[decl_idx].split("//", 1)[0]
+                    if _ASYNC_REG_LINE_RE.search(decl_code):
                         result = True
-                        break
+                    else:
+                        idx = decl_idx - 1
+                        steps = 0
+                        while idx >= 0 and steps < 4:
+                            code_part = lines[idx].split("//", 1)[0].strip()
+                            if ";" in code_part:
+                                break
+                            if _ASYNC_REG_LINE_RE.search(code_part):
+                                result = True
+                                break
+                            if not code_part or (
+                                code_part.startswith("(*") and code_part.endswith("*)")
+                            ):
+                                idx -= 1
+                                steps += 1
+                                continue
+                            break
         self.attr_cache[key] = result
         return result
 

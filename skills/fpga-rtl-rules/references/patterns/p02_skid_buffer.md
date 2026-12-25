@@ -23,7 +23,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // Full Skid 核心：输出槽 + 滑行槽，前后向组合路径全部切断
@@ -31,17 +31,20 @@ logic              out_vld;
 logic [DATA_W-1:0] out_data;
 logic              skid_vld;
 logic [DATA_W-1:0] skid_data;
-logic              s_ready_reg;
-logic              s_fire, m_fire;
-logic              skid_push, skid_pop;
-logic              out_load_in, out_load_skid;
-assign s_fire        = s_valid && s_ready_reg;
+logic              s_ready_out;
+logic              s_fire;
+logic              m_fire;
+logic              skid_push;
+logic              skid_pop;
+logic              out_load_in;
+logic              out_load_skid;
+assign s_fire        = s_valid && s_ready_out;
 assign m_fire        = out_vld && m_ready;
 assign out_load_skid = m_fire && skid_vld;
 assign out_load_in   = s_fire && (!out_vld || (m_fire && !skid_vld));
 assign skid_push     = s_fire && out_vld && !m_fire;
 assign skid_pop      = m_fire && skid_vld;
-// 输出有效位：复位清除，滑行槽或输入装载时置位
+// CTRL: 输出有效位：复位清除，滑行槽或输入装载时置位
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         out_vld <= 1'b0;
@@ -51,7 +54,7 @@ always_ff @(posedge i_clk) begin
         out_vld <= 1'b0;
     end
 end
-// 输出数据槽不复位，减少控制集并由 out_vld 门控外泄
+// DATA: 输出数据槽不复位，减少控制集并由 out_vld 门控外泄
 always_ff @(posedge i_clk) begin
     if (out_load_skid) begin
         out_data <= skid_data;
@@ -59,7 +62,7 @@ always_ff @(posedge i_clk) begin
         out_data <= s_data;
     end
 end
-// 滑行槽有效位：复位清零，压入置位、弹出清除
+// CTRL: 滑行槽有效位：复位清零，压入置位、弹出清除
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
         skid_vld <= 1'b0;
@@ -69,21 +72,21 @@ always_ff @(posedge i_clk) begin
         skid_vld <= 1'b0;
     end
 end
-// 滑行槽数据不复位，仅在压入时装载并由 skid_vld 门控外泄
+// DATA: 滑行槽数据不复位，仅在压入时装载并由 skid_vld 门控外泄
 always_ff @(posedge i_clk) begin
     if (skid_push) begin
         skid_data <= s_data;
     end
 end
-// s_ready 纯寄存输出，复位期严格为 0 防上游误发首拍
+// CTRL: s_ready 纯寄存输出，复位期严格为 0 防上游误发首拍
 always_ff @(posedge i_clk) begin
     if (!i_rst_n) begin
-        s_ready_reg <= 1'b0;
+        s_ready_out <= 1'b0;
     end else begin
-        s_ready_reg <= !(skid_push || (skid_vld && !skid_pop));
+        s_ready_out <= !(skid_push || (skid_vld && !skid_pop));
     end
 end
-assign s_ready = s_ready_reg;
+assign s_ready = s_ready_out;
 assign m_valid = out_vld;
 assign m_data  = out_data;
 ```
@@ -100,7 +103,7 @@ assign m_valid = s_valid;
 assign m_data  = s_data;
 ```
 
-- `V9`：同一 always 块只驱动一个模块级基信号，输出有效位与数据寄存器必须拆分。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V23`：`if/else` 分支必须带 `begin/end`，禁止把复位与业务挤压为单行。
 - `V24`：复位分支独立且优先，业务条件不得与复位条件合并。
 - `R16`：边沿过程写状态用 `<=`，组合赋值用 `=`，禁止混用。

@@ -336,15 +336,10 @@ def targets(source, opening_breaks=None, grouped=None, bases=None, exact=None,
 
 
 def check(source):
-    """逐行核对续行的前导列。
+    """逐行核对续行的前导列（统一 4 空格制表网格口径）。
 
-    合规判据（2026-11-26，用户口径「一级一个列位、二级比一级靠后一个缩进」）：
-
-        actual ≥ 基准列 且 (actual − 基准列) % 4 == 0      —— 与基准列齐平再逐级 +4
-        或 actual ≥ 网格下限 且 actual % 4 == 0            —— 落在四空格网格上
-
-    两族写法在库里都真实存在且都自洽（ethernet 用后者 36/40/44，camera_2d 用前者 22/26）。
-    取「或」既放过它们，也仍然挡住「缩到等号左边」和「胡乱缩进」。
+    合规判据：
+        actual >= 网格下限 且 actual % 4 == 0 —— 统一落在四空格制表网格上。
     """
     opening_breaks = []
     grouped = {}
@@ -373,16 +368,11 @@ def check(source):
                 f"多级三目同级应与基准列齐平、二级嵌套往后缩进 4 空格（期望第 {exact[row] + 1} 列，实际第 {actual + 1} 列）。",
                 status="warning", level="serious")
             continue
-        base = bases.get(row)
-        if base is not None and actual >= base and (actual - base) % 4 == 0:
-            continue
         if actual % 4 == 0 and actual >= floor:
             continue
-        target = base if base is not None else floor
         yield source.line(
             row,
-            f"续行应从第 {target + 1} 列起、按四空格逐级缩进（或落在基准列之后的"
-            f"四空格网格上），实际为第 {actual + 1} 列。",
+            f"续行应落在第 {floor + 1} 列起的四空格制表网格上，实际为第 {actual + 1} 列。",
             status="warning", level="serious")
     for _row, tok_start, actual_col, target_q in inline_questions:
         yield Finding(

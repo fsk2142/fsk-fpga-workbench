@@ -95,8 +95,8 @@ def check(source):
         stem = family(name)
         stage = stage_of(scope, name, stem, copies, clocked)
         if stage is None:
-            if legacy and not legacy[0].startswith("_reg"):
-                yield Finding(*declaration.span("name"), f"{name} 使用了不允许的打拍尾缀，请按信号用途和实际阶段命名。")
+            if legacy:
+                yield Finding(*declaration.span("name"), f"{name} 使用了不允许的旧式打拍/寄存器尾缀，请去掉冗余尾缀改用裸语义名或标准打拍后缀。")
             continue
         ranges = re.findall(r"\[[^\]]+\]", declaration["width"])
         is_single_bit = all(SINGLE_BIT_RANGE.fullmatch(item) for item in ranges)

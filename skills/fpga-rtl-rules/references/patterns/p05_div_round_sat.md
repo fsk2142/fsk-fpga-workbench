@@ -18,11 +18,11 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template axis` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 奇偶收敛/对称舍入 + 显式符号饱和钳位核心
-localparam int unsigned RND_W = IN_W - SHIFT + 1;  // 多 1 位符号防舍入进位溢出
+localparam int unsigned RND_W = IN_W - SHIFT + 1;
 localparam logic signed [OUT_W-1:0] MAX_POS = $signed({1'b0, {(OUT_W-1){1'b1}}});
 localparam logic signed [OUT_W-1:0] MIN_NEG = $signed({1'b1, {(OUT_W-1){1'b0}}});
 logic                    sign_bit;
@@ -67,7 +67,7 @@ assign o = q >>> SHIFT;
 
 - `V33`：可综合数据通路禁止运行期非常量除数使用 `/` 或 `%`。
 - `V34`：位宽强转禁用裸十进制字面量，如 `RND_W'(1)`，应写 `RND_W'(1'b1)`。
-- `V9`：舍入计算与输出寄存必须拆分到单驱动 `always_ff`，禁止同块写多目标。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `R16`：边沿过程用 `<=`，组合计算用 `=`，禁止混用赋值写法。
 - `V31`：可综合 `function` 必须显式声明 `automatic`，防止多调用点共享局部变量。
 - `V23`：`if/else` 分支必须带 `begin/end`，即使分支仅一条语句。

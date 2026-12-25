@@ -16,7 +16,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 流式包处理 FSM 核心：IDLE/HDR/BODY/DRAIN 四态与异常恢复
@@ -24,11 +24,14 @@ typedef enum logic [1:0] {
     ST_IDLE  = 2'd0,
     ST_HDR   = 2'd1,
     ST_BODY  = 2'd2,
-    ST_DRAIN = 2'd3   // 异常中止后的残余排空态
+    ST_DRAIN = 2'd3
 } state_t;
 (* fsm_safe_state = "default_state" *) state_t state;
 state_t nxt_state;
-logic   fire, timeout_hit, early_sof_hit, short_hdr_hit;
+logic   fire;
+logic   timeout_hit;
+logic   early_sof_hit;
+logic   short_hdr_hit;
 logic   hdr_last_beat;
 // 排空态无条件吸收残拍，复位期门控 ready 为 0
 assign fire          = s_tvalid && s_tready;
@@ -36,15 +39,16 @@ assign hdr_last_beat = (beat_cnt == CNT_W'(HDR_BEATS - 1));
 assign timeout_hit   = (state != ST_IDLE) && (to_cnt == TO_W'(TIMEOUT_CY - 1));
 assign early_sof_hit = fire && s_tuser_sof && (state != ST_IDLE);
 assign short_hdr_hit = fire && s_tlast && (state == ST_HDR) && !hdr_last_beat;
+// FSM: 帧状态转移组合逻辑（含异常中止与超时回空闲）
 always_comb begin
     nxt_state = state;
     case (state)
         ST_IDLE : begin
             if (fire) begin
                 if (s_tlast) begin
-                    nxt_state = ST_IDLE;       // 单拍包直接结束
+                    nxt_state = ST_IDLE;
                 end else if (s_tuser_err) begin
-                    nxt_state = ST_DRAIN;      // 异常标记进入排空态
+                    nxt_state = ST_DRAIN;
                 end else begin
                     nxt_state = ST_HDR;
                 end
@@ -52,14 +56,14 @@ always_comb begin
         end
         ST_HDR : begin
             if (timeout_hit || early_sof_hit) begin
-                nxt_state = ST_DRAIN;          // 超时或新帧早到优先中止
+                nxt_state = ST_DRAIN;
             end else if (fire) begin
                 if (short_hdr_hit) begin
-                    nxt_state = ST_IDLE;       // 短头已随 tlast 结束，直接回空闲避免吞下一帧
+                    nxt_state = ST_IDLE;
                 end else if (s_tlast) begin
                     nxt_state = ST_IDLE;
                 end else if (s_tuser_err) begin
-                    nxt_state = ST_DRAIN;      // 非 tlast 的头拍错误标记才进入排空态
+                    nxt_state = ST_DRAIN;
                 end else if (hdr_last_beat) begin
                     nxt_state = ST_BODY;
                 end else begin
@@ -69,7 +73,7 @@ always_comb begin
         end
         ST_BODY : begin
             if (timeout_hit || early_sof_hit) begin
-                nxt_state = ST_DRAIN;          // 超时或新帧早到优先中止
+                nxt_state = ST_DRAIN;
             end else if (fire) begin
                 if (s_tlast) begin
                     nxt_state = ST_IDLE;
@@ -82,7 +86,7 @@ always_comb begin
         end
         ST_DRAIN : begin
             if (timeout_hit) begin
-                nxt_state = ST_IDLE;           // 排空超时回空闲
+                nxt_state = ST_IDLE;
             end else if (fire && s_tlast) begin
                 nxt_state = ST_IDLE;
             end
@@ -109,13 +113,13 @@ end
 - `V29a`/`V29b`：禁止使用 `casex` 与 `synthesis full_case` 等综合指导注释。
 - `R18`：`case` 语句必须显式给出 `default`，防止状态缺失时推断锁存。
 - `V23`：所有 `if/else` 分支必须带 `begin/end`，禁止单行裸语句。
-- `V9`：状态机次态、拍计数与事件输出必须拆分为单驱动 `always_ff`/`always_comb`。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `R16`：边沿过程用 `<=`，组合次态用 `=`，禁止混用赋值写法。
 - `V32b`：同一模块不得对同一时钟混用 `posedge` 与 `negedge`。
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成 FSM 骨架，再迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template fsm` 生成 FSM 骨架，再迁入本片段并按 `V9` 隔离复位与无复位寄存器块。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真覆盖：单拍包、短头异常帧、背靠背无空闲、Early-SOF、上游 Abort 与超时退出。
 4. AXI4 Slave 场景需覆盖越界地址与非法访问，验证完整走完突发并返回 SLVERR。

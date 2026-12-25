@@ -22,7 +22,9 @@ for p in (CHECK_DIR, CLEANUP_DIR):
 from fpga_rtl_format_common import (  # noqa: E402
     CORE_RULES,
     HABITS_RULES,
+    HW_CRITICAL_RULES,
     RULE_GROUPS,
+    WAIVABLE_RULES,
     Source,
     expand_rule_ids,
     inspect,
@@ -52,8 +54,14 @@ class GateRuleCoverageTests(unittest.TestCase):
 
     def test_rule_registry_counts_and_group_expansion(self):
         self.assertEqual(len(self.rules), 145)
-        self.assertEqual(len(CORE_RULES), 55)
-        self.assertEqual(len(HABITS_RULES), 46)
+        self.assertEqual(len(HW_CRITICAL_RULES), 20)
+        self.assertEqual(len(CORE_RULES), 75)
+        self.assertEqual(len(HABITS_RULES), 26)
+        self.assertTrue(set(HW_CRITICAL_RULES) <= set(CORE_RULES))
+        self.assertNotIn("R16", WAIVABLE_RULES)
+        self.assertNotIn("V30a", WAIVABLE_RULES)
+        self.assertNotIn("V35a", WAIVABLE_RULES)
+        self.assertIn("V32b", WAIVABLE_RULES)
         for parent, children in RULE_GROUPS.items():
             self.assertNotIn(parent, self.rules)
             self.assertEqual(tuple(expand_rule_ids([parent])), children)
@@ -1607,6 +1615,251 @@ class GateRuleCoverageTests(unittest.TestCase):
             "endmodule\n"
         )
         self.assertEqual(self._inspect("V35c", v35c_comp_ok)["findings"], [])
+
+    def test_strict_tightening_v22_r09_r16_r59_and_package_indent(self):
+        # 1) V22b/V22c custom *_t types, struct member writes, unpacked arrays, and serious cross-stem
+        v22b_custom_bad = HDR + (
+            "module demo;\n"
+            "sl_pkg::sl_cfg_all_t cfg_reg_r;\n"
+            "sl_pkg::sl_cfg_s2_t  in_cfg_s2_r;\n"
+            "logic [11:0] pm_r [0:3];\n"
+            "logic foo_r;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    cfg_reg_r.img_w <= 16'd2448;\n"
+            "    in_cfg_s2_r     <= i_cfg_s2;\n"
+            "    pm_r[0]         <= new_pm_c[0];\n"
+            "    foo_r           <= bar_en;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_b = self._inspect("V22b", v22b_custom_bad)
+        self.assertEqual(len(res_b["findings"]), 4, res_b)
+        self.assertTrue(all(f["warning_level"] == "serious" for f in res_b["findings"]), res_b)
+
+        v22c_custom = HDR + (
+            "module demo;\n"
+            "sl_pkg::sl_cfg_s2_t in_cfg_s2_d;\n"
+            "logic [7:0] other_d;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    in_cfg_s2_d <= i_cfg_s2;\n"
+            "    other_d     <= i_src;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_c = self._inspect("V22c", v22c_custom)
+        self.assertEqual(len(res_c["findings"]), 1, res_c)
+        self.assertEqual(res_c["findings"][0]["warning_level"], "serious")
+        self.assertIn("other_d", res_c["findings"][0]["reason"])
+
+        # 2) V22 bans legacy _reg / _reg0 suffixes on clocked registers
+        v22_reg = HDR + (
+            "module demo;\n"
+            "logic [7:0] cfg_reg;\n"
+            "logic [7:0] data_reg0;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    cfg_reg   <= i_cfg;\n"
+            "    data_reg0 <= i_data;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_v22 = self._inspect("V22", v22_reg)
+        self.assertEqual(len(res_v22["findings"]), 2, res_v22)
+        self.assertTrue(all(f["warning_level"] == "serious" for f in res_v22["findings"]), res_v22)
+
+        # 3) R09 positional and .port shorthand are serious
+        r09_bad = HDR + (
+            "module demo;\n"
+            "sub u_pos (i_clk, i_d);\n"
+            "sub u_short (\n"
+            "    .i_clk,\n"
+            "    .i_d ( i_d )\n"
+            ");\n"
+            "endmodule\n"
+        )
+        res_r09 = self._inspect("R09", r09_bad)
+        self.assertEqual(len(res_r09["findings"]), 3, res_r09)
+        self.assertTrue(all(f["warning_level"] == "serious" for f in res_r09["findings"]), res_r09)
+
+        # 4) R16 always_ff blocking '=' on non-local register is serious; for-loop var & local var pass
+        r16_bad = HDR + (
+            "module demo;\n"
+            "logic q;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    q = i_d;\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_r16 = self._inspect("R16", r16_bad)
+        self.assertEqual(len(res_r16["findings"]), 1, res_r16)
+        self.assertEqual(res_r16["findings"][0]["warning_level"], "serious")
+
+        r16_for_ok = HDR + (
+            "module demo;\n"
+            "logic [3:0] q;\n"
+            "integer k;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    for (k = 0; k < 4; k = k + 1) begin\n"
+            "        logic tmp;\n"
+            "        tmp = i_d[k];\n"
+            "        q[k] <= tmp;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("R16", r16_for_ok)["findings"], [])
+
+        # 5) R59 strict 4-space grid (off-grid col 23 fails; fixer snaps to 4-space grid)
+        r59_offgrid = HDR + (
+            "module demo;\n"
+            "assign y_long_signal = a_sig\n"
+            "                      && b_sig;\n"
+            "endmodule\n"
+        )
+        res_r59 = self._inspect("R59", r59_offgrid)
+        self.assertTrue(res_r59["findings"], res_r59)
+        fixed_r59 = self.fixers["R59"].fix(r59_offgrid.encode("utf-8"), ".sv").decode("utf-8")
+        self.assertEqual(self._inspect("R59", fixed_r59)["findings"], [])
+
+        # 6) R05 strict 4-space package indentation
+        pkg_zero_indent = HDR + (
+            "package demo_pkg;\n"
+            "typedef logic [7:0] byte_t;\n"
+            "endpackage\n"
+        )
+        self.assertTrue(self._inspect("R05", pkg_zero_indent)["findings"])
+
+        pkg_four_indent = HDR + (
+            "package demo_pkg;\n"
+            "    typedef logic [7:0] byte_t;\n"
+            "endpackage\n"
+        )
+        self.assertEqual(self._inspect("R05", pkg_four_indent)["findings"], [])
+
+        # 7) Relaxed V9: same reset strategy or no-reset data block passes; mixed reset/non-reset fails
+        v9_same_reset_ok = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (!i_rst_n) begin\n"
+            "        vld  <= 1'b0;\n"
+            "        last <= 1'b0;\n"
+            "    end else if (en) begin\n"
+            "        vld  <= i_vld;\n"
+            "        last <= i_last;\n"
+            "    end\n"
+            "end\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (en) begin\n"
+            "        data_buf <= i_data;\n"
+            "        keep_buf <= i_keep;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        self.assertEqual(self._inspect("V9", v9_same_reset_ok)["findings"], [])
+
+        v9_mixed_reset_bad = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (!i_rst_n) begin\n"
+            "        vld <= 1'b0;\n"
+            "    end else if (en) begin\n"
+            "        vld      <= i_vld;\n"
+            "        data_buf <= i_data;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_v9 = self._inspect("V9", v9_mixed_reset_bad)
+        self.assertEqual(len(res_v9["findings"]), 1, res_v9)
+        self.assertEqual(res_v9["findings"][0]["warning_level"], "serious")
+        self.assertIn("data_buf", res_v9["findings"][0]["reason"])
+
+        # 8) V9 inverted reset polarity (if (i_rst_n) active else reset) still catches mixed reset/non-reset
+        v9_inverted_mixed = HDR + (
+            "module demo;\n"
+            "always_ff @( posedge i_clk ) begin\n"
+            "    if (i_rst_n) begin\n"
+            "        vld      <= i_vld;\n"
+            "        data_buf <= i_data;\n"
+            "    end else begin\n"
+            "        vld <= 1'b0;\n"
+            "    end\n"
+            "end\n"
+            "endmodule\n"
+        )
+        res_v9_inv = self._inspect("V9", v9_inverted_mixed)
+        self.assertEqual(len(res_v9_inv["findings"]), 1, res_v9_inv)
+        self.assertIn("data_buf", res_v9_inv["findings"][0]["reason"])
+
+        # 9) 6 new mechanical fixers: R41 (incl. multi-space collapse), R43, R44, R46, R60, N6 (28 fixers total)
+        self.assertEqual(len(self.fixers), 28)
+        fixer_cases = [
+            ("R41", HDR + "module demo;\nassign y = fn(a ,b);\nendmodule\n"),
+            ("R43", HDR + "module demo;\nassign y = pkg :: val + st . fld;\nendmodule\n"),
+            ("R44", HDR + "module demo;\nassign y = 8 ' (1'b1) + W' (1'b0);\nendmodule\n"),
+            ("R46", HDR + "module demo;\n(*ASYNC_REG = \"TRUE\"*)\nlogic [1:0] s;\nendmodule\n"),
+            ("R60", HDR + "module demo;\nlocalparam int W = $clog2 (8);\nendmodule\n"),
+            (
+                "N6",
+                HDR + (
+                    "module demo;\n"
+                    "//========================================//\n"
+                    "//   Registers //\n"
+                    "//========================================//\n"
+                    "endmodule\n"
+                ),
+            ),
+        ]
+        for rid, bad_code in fixer_cases:
+            with self.subTest(new_fixer=rid):
+                self.assertTrue(self._inspect(rid, bad_code)["findings"], f"{rid} did not fire")
+                fixed = self.fixers[rid].fix(bad_code.encode("utf-8"), ".sv").decode("utf-8")
+                self.assertEqual(self._inspect(rid, fixed)["findings"], [], f"{rid} fix left findings: {fixed}")
+        r41_multi = HDR + "module demo;\nassign y = fn(a,   b);\nendmodule\n"
+        self.assertIn("fn(a, b)", self.fixers["R41"].fix(r41_multi.encode("utf-8"), ".sv").decode("utf-8"))
+
+        # 10) fsk_wb.py gate one-shot CLI (--fix, anti-false-pass on 0 files, and AUTO_TIDY_RULES consistency)
+        import json
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        scripts_dir = str(ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workbench_gate
+        self.assertNotIn("R03", workbench_gate.AUTO_TIDY_RULES)
+        self.assertNotIn("V34", workbench_gate.AUTO_TIDY_RULES)
+        self.assertIn("R60", workbench_gate.AUTO_TIDY_RULES)
+
+        cli = ROOT / "scripts/fsk_wb.py"
+        tmpl = (ROOT / "assets/templates/rtl_register_template.sv").read_text(encoding="utf-8")
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp) / "rtl_register_template.sv"
+            dirty = tmpl.replace("assign o_data   =   data_d;", "assign o_data=data_d;   ")
+            self.assertNotEqual(dirty, tmpl)
+            p.write_text(dirty, encoding="utf-8", newline="\n")
+            res = subprocess.run(
+                [sys.executable, "-B", str(cli), "gate", "--fix", "--no-semantic", "--json", "--root", tmp, str(p)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            rep = json.loads(res.stdout)
+            self.assertTrue(rep["passed"], rep)
+            self.assertTrue(rep["tidy"]["applied"])
+            self.assertEqual(rep["counts"]["total"], 0)
+
+            # Anti-false-pass: file without Author : FSK -> checked_files=0 -> FAIL (exit 2)
+            unowned = Path(tmp) / "unowned.sv"
+            unowned.write_text("module unowned;\nendmodule\n", encoding="utf-8", newline="\n")
+            res0 = subprocess.run(
+                [sys.executable, "-B", str(cli), "gate", "--no-semantic", "--json", "--root", tmp, str(unowned)],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(res0.returncode, 2, res0.stdout + res0.stderr)
+            rep0 = json.loads(res0.stdout)
+            self.assertFalse(rep0["passed"], rep0)
+            self.assertEqual(rep0["checked_files"], 0)
+            self.assertTrue(rep0["gate_errors"])
 
 
 if __name__ == "__main__":

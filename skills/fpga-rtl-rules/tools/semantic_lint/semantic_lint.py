@@ -88,7 +88,7 @@ RULE_META = {
     },
     "M13": {
         "title": "always_comb for 循环读写同一数组/向量（组合链）",
-        "warning_level": "info",
+        "warning_level": "serious",
         "pattern_hint": "references/patterns/p01_binary_tree.md",
     },
     "M14": {
@@ -103,7 +103,7 @@ RULE_META = {
     },
     "M16": {
         "title": "时序模块输出端口组合逻辑锥过深",
-        "warning_level": "info",
+        "warning_level": "serious",
         "pattern_hint": "references/patterns/p01_binary_tree.md",
     },
     "M17a": {
@@ -173,7 +173,7 @@ RULE_META = {
     },
     "M25": {
         "title": "组合 ready/tready 输出未与复位门控",
-        "warning_level": "info",
+        "warning_level": "serious",
         "pattern_hint": "references/patterns/p02_skid_buffer.md",
     },
     "M26": {
@@ -316,8 +316,16 @@ def _report_path(path: Path, root: Path) -> str:
 
 
 class WaiverIndex:
+    _BLOCK_HEAD_RE = re.compile(
+        r"^[ \t]*(?:\(\*(?:[^*\r\n]|\*(?!\)))*\*\)[ \t]*)*"
+        r"(always_ff|always_comb|always_latch|always|generate|assign|(?:(?:virtual|static|automatic)[ \t]+)*(?:function|task))\b"
+    )
+    _BEGIN_END_TOK_RE = re.compile(r"\b(?:begin|end)\b")
+    _STRING_LIT_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+
     def __init__(self):
         self._cache = {}
+        self._block_cache = {}
 
     def _lines(self, path: Path):
         key = str(path)
@@ -346,26 +354,131 @@ class WaiverIndex:
             return None
         return ids, reason
 
+    def _above_waivers(self, lines: list[str], start_idx: int) -> dict[str, str]:
+        """Collect all // WAIVE[Mxx]: comments in the contiguous comment/attribute block above start_idx (0-based)."""
+        found: dict[str, str] = {}
+        idx = start_idx - 1
+        while idx >= 0:
+            stripped = lines[idx].strip()
+            if stripped.startswith("//"):
+                parsed = self._parse_comment(stripped)
+                if parsed:
+                    for rid in parsed[0]:
+                        found.setdefault(rid, parsed[1])
+                idx -= 1
+                continue
+            if stripped.startswith("(*") and stripped.endswith("*)") and ";" not in stripped:
+                idx -= 1
+                continue
+            break
+        return found
+
+    @classmethod
+    def _strip_code(cls, line: str) -> str:
+        return cls._STRING_LIT_RE.sub('""', line).split("//", 1)[0]
+
+    def _block_waivers(self, path: Path):
+        key = str(path)
+        if key in self._block_cache:
+            return self._block_cache[key]
+        lines = self._lines(path)
+        blocks = []
+        n = len(lines)
+        i = 0
+        while i < n:
+            code_line = self._strip_code(lines[i])
+            m = self._BLOCK_HEAD_RE.match(code_line)
+            if not m:
+                i += 1
+                continue
+            waivers = self._above_waivers(lines, i)
+            if not waivers:
+                i += 1
+                continue
+            head_kw = m.group(1).split()[-1]
+            start_line = i + 1
+            end_line = start_line
+            if head_kw == "assign":
+                # Contiguous assign group (blank line, comment, or non-assign terminates group)
+                j = i
+                in_stmt = False
+                while j < n:
+                    raw = lines[j].strip()
+                    if not raw or raw.startswith("//"):
+                        break
+                    c = self._strip_code(lines[j])
+                    if not in_stmt:
+                        if not re.match(r"^[ \t]*(?:\(\*(?:[^*\r\n]|\*(?!\)))*\*\)[ \t]*)*assign\b", c):
+                            break
+                        in_stmt = True
+                    end_line = j + 1
+                    if ";" in c:
+                        in_stmt = False
+                    j += 1
+            elif head_kw in ("generate", "function", "task"):
+                end_kw = f"end{head_kw}"
+                end_re = re.compile(rf"\b{end_kw}\b")
+                j = i
+                while j < n:
+                    c = self._strip_code(lines[j])
+                    if end_re.search(c):
+                        end_line = j + 1
+                        break
+                    j += 1
+                else:
+                    end_line = n
+            else:
+                # always* block: track begin/end nesting; for single-statement if/else without begin, include trailing else clause
+                depth = 0
+                saw_begin = False
+                j = i
+                while j < n:
+                    c = self._strip_code(lines[j])
+                    for tok in self._BEGIN_END_TOK_RE.finditer(c):
+                        if tok.group(0) == "begin":
+                            depth += 1
+                            saw_begin = True
+                        else:
+                            depth -= 1
+                    if saw_begin and depth <= 0:
+                        end_line = j + 1
+                        break
+                    if not saw_begin and ";" in c:
+                        end_line = j + 1
+                        # Peek ahead for chained else / else if belonging to the same single-statement always*
+                        k = j + 1
+                        while k < n and not lines[k].strip():
+                            k += 1
+                        if k < n and re.match(r"^[ \t]*else\b", self._strip_code(lines[k])):
+                            j = k
+                            continue
+                        break
+                    j += 1
+                else:
+                    end_line = n
+            blocks.append((start_line, end_line, waivers))
+            i += 1
+        self._block_cache[key] = blocks
+        return blocks
+
     def reason_for(self, path: Path, line: int, rule_id: str):
         if rule_id in NON_WAIVABLE:
             return None
         lines = self._lines(path)
         if not lines or line < 1 or line > len(lines):
             return None
-        # same line trailing comment
+        # 1) Same line trailing comment (kept for backward compatibility)
         parsed = self._parse_comment(lines[line - 1])
         if parsed and rule_id in parsed[0]:
             return parsed[1]
-        # contiguous comment block immediately above
-        idx = line - 2
-        while idx >= 0:
-            stripped = lines[idx].strip()
-            if not stripped.startswith("//"):
-                break
-            parsed = self._parse_comment(stripped)
-            if parsed and rule_id in parsed[0]:
-                return parsed[1]
-            idx -= 1
+        # 2) Contiguous comment block immediately above the finding line
+        above = self._above_waivers(lines, line - 1)
+        if rule_id in above:
+            return above[rule_id]
+        # 3) Enclosing always*/generate/function/task block-level // WAIVE[Mxx]: header
+        for start_line, end_line, waivers in self._block_waivers(path):
+            if start_line <= line <= end_line and rule_id in waivers:
+                return waivers[rule_id]
         return None
 
 

@@ -24,6 +24,7 @@
     "cordis.patch.yml",
     "assets/logo.png",
     "locale",
+    "scripts/fsk_wb.py",
     "skills",
     "rules",
     "!**/__pycache__/**",

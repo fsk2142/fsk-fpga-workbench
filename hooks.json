@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "\"./scripts/run_rtl_hook.cmd\" post-edit",
-            "timeout": 15
+            "timeout": 25
           }
         ]
       }

@@ -19,7 +19,7 @@
 
 ## 2. 最小骨架（片段）
 
-> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 将独立寄存器拆分为单驱动 `always_ff`。
+> 注意：以下为可综合模块体核心片段，不可直接落盘；须先执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成标准十节骨架，迁入时按 `V9` 严格隔离带复位控制寄存器与无复位数据载荷。
 
 ```systemverilog
 // 复位定序状态：IDLE -> ISO -> RST_ASSERT -> WAIT_LOCK -> RST_RELEASE -> ISO_OFF
@@ -34,7 +34,7 @@ typedef enum logic [2:0] {
 rst_seq_t rst_state;
 rst_seq_t rst_next;
 logic     iso_en;
-// 隔离使能与域间握手门控：iso_en 期间强制拉低 tvalid/tready
+// CDC: 隔离使能与域间握手门控：iso_en 期间强制拉低 tvalid/tready
 always_ff @(posedge i_slow_clk) begin
     if (!i_slow_rst_n) begin
         iso_en <= 1'b1;
@@ -46,7 +46,7 @@ always_ff @(posedge i_slow_clk) begin
 end
 assign m_axis_tvalid = iso_en ? 1'b0 : m_valid_int;
 assign s_axis_tready = iso_en ? 1'b0 : s_ready_int;
-// 复位定序主状态机：复位断言先下游后上游，释放先基础设施后上游
+// FSM: 复位定序主状态机：复位断言先下游后上游，释放先基础设施后上游
 always_ff @(posedge i_slow_clk) begin
     if (!i_slow_rst_n) begin
         rst_state <= RST_IDLE;
@@ -90,7 +90,7 @@ always_comb begin
         end
     endcase
 end
-// 释放后延迟 4 拍慢时钟再撤销隔离，避免 CDC 同步链尚未稳定
+// CDC: 释放后延迟 4 拍慢时钟再撤销隔离，避免 CDC 同步链尚未稳定
 always_ff @(posedge i_slow_clk) begin
     if (!i_slow_rst_n) begin
         release_cnt <= 4'd0;
@@ -126,14 +126,14 @@ always_ff @(posedge i_core_clk or negedge arst_n) begin
 end
 ```
 
-- `V9`：复位状态机、隔离使能、释放计数与域内复位桥必须各自单驱动 `always_ff`。
+- `V9`：同事务且同复位策略的寄存器可共享 `always_ff`，严禁在同一 `always_ff` 内混写有复位控制寄存器与无复位数据载荷。
 - `V24`：复位分支独立且优先，业务条件不得与复位条件合并。
 - `V27`：跨时钟域同步寄存器必须标注 `(* ASYNC_REG = "TRUE" *)` 且不得复制。
 - `V32a`：禁止用组合逻辑门控时钟，复位释放走专用同步释放路径。
 
 ## 4. 落地与验收
 
-1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成十节骨架，迁入本片段并按 `V9` 拆分寄存器。
+1. 执行 `fsk_wb.py new --kind module --subsystem <subsys> --name <mod> --clock i_clk=<T_ns> --template register` 生成十节骨架，迁入本片段并按 `V9` 隔离复位与无复位寄存器块。
 2. 运行 `fsk_wb.py tidy --apply`，再执行 `core` 与 `habits` 静态门禁。
 3. 仿真注入运行中途软复位、单侧复位与慢时钟频偏，确认无伪造计数事件与半帧握手。
 4. 综合后复核 CDC/RDC 报告，确认所有异步复位均来自同步释放器或输入端口直连。

@@ -119,14 +119,22 @@ class TemplateRulesTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             p = Path(tmp) / 'rtl_register_template.sv'
             p.write_text(bad, encoding='utf-8', newline='\n')
-            res = subprocess.run(
+            res_h = subprocess.run(
                 [sys.executable, '-B', str(cli), 'check', '--profile', 'habits', '--json', '--root', tmp, str(p)],
                 capture_output=True, text=True, encoding='utf-8',
             )
-            self.assertNotEqual(res.returncode, 0)
-            rep = json.loads(res.stdout)
-            hit = {r['rule_id'] for r in rep['files'][0]['rules'] if r['findings']}
-            self.assertTrue({'V9', 'R16'}.issubset(hit), hit)
+            self.assertNotEqual(res_h.returncode, 0)
+            rep_h = json.loads(res_h.stdout)
+            hit_h = {r['rule_id'] for r in rep_h['files'][0]['rules'] if r['findings']}
+            self.assertIn('V9', hit_h)
+            res_hw = subprocess.run(
+                [sys.executable, '-B', str(cli), 'check', '--profile', 'hw', '--json', '--root', tmp, str(p)],
+                capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertNotEqual(res_hw.returncode, 0)
+            rep_hw = json.loads(res_hw.stdout)
+            hit_hw = {r['rule_id'] for r in rep_hw['files'][0]['rules'] if r['findings']}
+            self.assertIn('R16', hit_hw)
 
     def test_block_and_group_waivers_plus_p1_v22_habits(self):
         import json
@@ -145,8 +153,8 @@ class TemplateRulesTests(unittest.TestCase):
                 '                logic   [DATA_W-1:0]                                data_d;',
             )
             .replace(
-                '        data_d <= \'0;',
-                '        rst_a <= 1\'b0;\n        rst_b <= 1\'b0;\n        data_d <= \'0;',
+                '        data_d <= i_data;',
+                '        rst_a  <= 1\'b0;\n        rst_b  <= 1\'b0;\n        data_d <= i_data;',
             )
             .replace(
                 'always_ff @( posedge i_clk ) begin',
@@ -219,10 +227,11 @@ class TemplateRulesTests(unittest.TestCase):
         import sys
         from tempfile import TemporaryDirectory
         sys.path.insert(0, str(ROOT / 'tools/format_tidy/fpga_rtl_format_check'))
-        from fpga_rtl_format_common import CORE_RULES, HABITS_RULES
+        from fpga_rtl_format_common import CORE_RULES, HABITS_RULES, HW_CRITICAL_RULES
 
-        self.assertEqual(len(CORE_RULES), 55)
-        self.assertEqual(len(HABITS_RULES), 46)
+        self.assertEqual(len(HW_CRITICAL_RULES), 20)
+        self.assertEqual(len(CORE_RULES), 75)
+        self.assertEqual(len(HABITS_RULES), 26)
 
         cli = ROOT / 'scripts/fsk_wb.py'
         base = (ROOT / 'assets/templates/rtl_register_template.sv').read_text(encoding='utf-8')
